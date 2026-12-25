@@ -17,16 +17,14 @@ object LiveStart {
     fun startPositionMs(
         kind: SourceKind,
         startTimeMs: Long,
-        startSegmentNum: Int,
         segmentDurationUs: Int,
         nowMs: Long
     ): Long? {
         val segMs = if (segmentDurationUs > 0) segmentDurationUs / 1000L else 0L
         val backoff = maxOf(segMs * BACKOFF_SEGMENTS, MIN_BACKOFF_MS)
         val edge = when (kind) {
-            SourceKind.DASH_FORMATS -> nowMs - startTimeMs
-            // SabrManifestParser forces startSegmentNum = 0 for live, so position 0 = segment 0.
-            SourceKind.SABR -> (nowMs - startTimeMs) + startSegmentNum.toLong() * segMs
+            // Position 0 is the start segment on both: SabrManifestParser offsets the SABR timeline as the DASH live manifest does.
+            SourceKind.DASH_FORMATS, SourceKind.SABR -> nowMs - startTimeMs
             SourceKind.DASH_URL, SourceKind.HLS_URL -> return null
             else -> return 0L
         }

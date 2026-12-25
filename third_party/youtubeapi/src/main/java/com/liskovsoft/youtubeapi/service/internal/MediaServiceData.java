@@ -16,6 +16,7 @@ import com.liskovsoft.youtubeapi.app.models.cached.AppInfoCached;
 import com.liskovsoft.youtubeapi.app.models.cached.ClientDataCached;
 import com.liskovsoft.youtubeapi.app.playerdata.PlayerExtractorCache;
 import com.liskovsoft.youtubeapi.app.potokencloud.PoTokenResponse;
+import com.liskovsoft.youtubeapi.lounge.models.bind.ScreenIdV2;
 
 import java.util.UUID;
 
@@ -48,7 +49,7 @@ public class MediaServiceData {
             | CONTENT_SHORTS_SUBSCRIPTIONS | CONTENT_SHORTS_HISTORY | CONTENT_SHORTS_TRENDING
             | CONTENT_SHORTS_CHANNEL | CONTENT_SHORTS_NEWS;
     private static MediaServiceData sInstance;
-    private String mScreenId;
+    private ScreenIdV2 mScreenId;
     private String mDeviceId;
     private String mOldAppVersion;
     private int mClientType;
@@ -67,6 +68,8 @@ public class MediaServiceData {
     private boolean mIsMoreSubtitlesUnlocked;
     private boolean mIsLegacyUIEnabled;
     private boolean mIsSabrLiveEnabled;
+    private String mKeptAuthHeader;
+    private String mKeptTvPoToken;
 
     private static class MediaServiceCache extends SharedPreferencesBase {
         private static final String PREF_NAME = MediaServiceCache.class.getSimpleName();
@@ -112,11 +115,11 @@ public class MediaServiceData {
         return sInstance;
     }
 
-    public String getScreenId() {
+    public ScreenIdV2 getScreenId() {
         return mScreenId;
     }
 
-    public void setScreenId(String screenId) {
+    public void setScreenId(ScreenIdV2 screenId) {
         mScreenId = screenId;
         persistData();
     }
@@ -292,6 +295,32 @@ public class MediaServiceData {
         persistData();
     }
 
+    /**
+     * The authorization header a run made, for the next one (see KeptTokens)
+     */
+    public String getKeptAuthHeader() {
+        return mKeptAuthHeader;
+    }
+
+    public void setKeptAuthHeader(String keptAuthHeader) {
+        mKeptAuthHeader = keptAuthHeader;
+
+        persistData();
+    }
+
+    /**
+     * The TV client's poToken a run made, for the next one (see KeptTokens)
+     */
+    public String getKeptTvPoToken() {
+        return mKeptTvPoToken;
+    }
+
+    public void setKeptTvPoToken(String keptTvPoToken) {
+        mKeptTvPoToken = keptTvPoToken;
+
+        persistData();
+    }
+
     private void restoreData() {
         String data = mGlobalPrefs.getMediaServiceData();
 
@@ -300,7 +329,7 @@ public class MediaServiceData {
         String appVersion = AppInfoHelpers.getAppVersionName(mGlobalPrefs.getContext());
 
         // null for ScreenItem
-        mScreenId = Helpers.parseStr(split, 1);
+        mScreenId = Helpers.parseItem(split, 1, ScreenIdV2::fromString);
         mDeviceId = Helpers.parseStr(split, 2);
         //String lastPlayerUrl = AppConstants.playerUrls.get(0); // fallback url for nfunc extractor
         mOldAppVersion = Helpers.parseStr(split, 3);
@@ -322,6 +351,8 @@ public class MediaServiceData {
         mFailedAppInfo = Helpers.parseItem(split, 24, AppInfoCached::fromString);
         mIsLegacyUIEnabled = Helpers.parseBoolean(split, 25);
         mIsSabrLiveEnabled = Helpers.parseBoolean(split, 26);
+        mKeptAuthHeader = Helpers.parseStr(split, 27);
+        mKeptTvPoToken = Helpers.parseStr(split, 28);
 
         boolean isAppUpdated = mOldAppVersion != null && !Helpers.equals(mOldAppVersion, appVersion);
 
@@ -352,7 +383,7 @@ public class MediaServiceData {
                         null, mEnabledFormats, null, null, mPoToken, mAppInfo,
                         null, mClientData, mHiddenContent, mIsMoreSubtitlesUnlocked,
                         null, mVisitorCookie, null, null, mFailedAppInfo, mIsLegacyUIEnabled,
-                        mIsSabrLiveEnabled));
+                        mIsSabrLiveEnabled, mKeptAuthHeader, mKeptTvPoToken));
     }
 
     private void persistCachedDataInt() {

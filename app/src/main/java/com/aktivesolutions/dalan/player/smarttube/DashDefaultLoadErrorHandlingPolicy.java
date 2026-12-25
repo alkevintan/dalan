@@ -1,4 +1,4 @@
-// DALAN: copied from SmartTube (MIT, Copyright (c) 2020-present yuliskov), commit 0000d7a14da287f1020aadbeaae9d5036b767931, common/.../exoplayer/errors/DashDefaultLoadErrorHandlingPolicy.java; only the package line was changed.
+// DALAN: copied from SmartTube (MIT, Copyright (c) 2020-present yuliskov), commit e95c66287d8d0f1a33c1ab5b7c23073ec6c9cefe, common/.../exoplayer/errors/DashDefaultLoadErrorHandlingPolicy.java; only the package line was changed.
 package com.aktivesolutions.dalan.player.smarttube;
 
 import com.google.android.exoplayer2.C;

@@ -125,6 +125,7 @@ class DalanTrackSelector : DefaultTrackSelector() {
                     itag = f.id?.toIntOrNull() ?: 0,
                     channelCount = if (f.channelCount > 0) f.channelCount else 2,
                     isDrc = f.isDrc || (f.id?.endsWith("drc") == true),
+                    isVoiceBoost = f.isVb || (f.id?.endsWith("vb") == true),
                     language = f.language,
                     isOriginal = lang.isNullOrEmpty() || lang == "und" || lang.contains("(original)"),
                     isDescriptive = lang?.contains("(descriptive)") == true || lang?.contains("(dubbed-auto)") == true,

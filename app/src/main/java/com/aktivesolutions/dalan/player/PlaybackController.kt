@@ -18,8 +18,9 @@ import com.google.android.exoplayer2.Player
 import com.google.android.exoplayer2.SimpleExoPlayer
 import com.google.android.exoplayer2.source.MediaSource
 import com.google.android.exoplayer2.source.TrackGroupArray
+import com.google.android.exoplayer2.source.sabr.manifest.SabrManifest
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.PoTokenError
 import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrBackoffError
-import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrPoTokenError
 import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrReloadPlayerError
 import com.google.android.exoplayer2.trackselection.TrackSelectionArray
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
@@ -92,10 +93,47 @@ class PlaybackController(
         override fun run() {
             if (!isPlaying()) { ticking = false; return }
             recovery.onTick(player.playbackState == Player.STATE_READY, player.currentPosition)
+            checkStall()
             if (++tickCount % (SAVE_INTERVAL_MS / TICK_MS).toInt() == 0) savePosition()
             handler.postDelayed(this, TICK_MS)
         }
     }
+
+    private var bufferingTicks = 0
+
+    /**
+     * SABR problems that never reach onPlayerError: after [STALL_TICKS] s of buffering, finish a video whose last bytes
+     * don't come, or act on the error the SABR stream is holding (same rules as SmartTube's ErrorFixerController).
+     */
+    private fun checkStall() {
+        if (player.playbackState != Player.STATE_BUFFERING) { bufferingTicks = 0; return }
+        if (++bufferingTicks < STALL_TICKS) return
+        bufferingTicks = 0
+        if (isNearEnd()) {
+            if (hasAutoplayNext()) onEnded() else player.playWhenReady = false
+            return
+        }
+        val e = (player.currentManifest as? SabrManifest)?.unthrownError ?: return
+        // The server plays about the first minute while the token's attestation is pending: not a failure yet.
+        if (e is PoTokenError && player.currentPosition < POTOKEN_GRACE_MS) return
+        Log.w(TAG, "stalled", e)
+        val reload = e as? SabrReloadPlayerError
+        onFailure(sabrFailureKind(e) ?: FailureKind.SOURCE, e.message, reload?.reloadPlaybackToken, positionForRecovery())
+    }
+
+    private fun sabrFailureKind(e: Throwable): FailureKind? = when (e) {
+        is SabrReloadPlayerError -> FailureKind.SABR_RELOAD
+        is SabrBackoffError -> FailureKind.SABR_BACKOFF
+        is PoTokenError -> FailureKind.SABR_POTOKEN
+        else -> null
+    }
+
+    private fun isNearEnd(): Boolean {
+        val dur = player.duration
+        return formatInfo?.isLive != true && dur != C.TIME_UNSET && dur > 0 && dur - player.currentPosition < NEAR_END_MS
+    }
+
+    private fun hasAutoplayNext() = settings.autoplayNext && nextVideoId() != null
 
     private fun isPlaying() = player.playWhenReady &&
         (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
@@ -154,6 +192,7 @@ class PlaybackController(
 
     /** Re-resolves the current video (after an error) and continues at [positionMs]. */
     private fun load(id: String, startMs: Long) {
+        bufferingTicks = 0
         cancelRetry()
         formatAction?.dispose() // never more than one formatInfo request in flight
         player.stop(true)
@@ -196,7 +235,7 @@ class PlaybackController(
         if (f.isLive) {
             // Live: saved positions are meaningless; go to the live edge (see LiveStart).
             val pos = LiveStart.startPositionMs(
-                kind, f.startTimeMs, f.startSegmentNum, f.segmentDurationUs, System.currentTimeMillis()
+                kind, f.startTimeMs, f.segmentDurationUs, System.currentTimeMillis()
             )
             if (pos == null) {
                 player.prepare(source, true, true) // dynamic manifest: default position is the live edge
@@ -298,10 +337,9 @@ class PlaybackController(
     override fun onPlayerError(error: ExoPlaybackException) {
         val chain = generateSequence<Throwable>(error) { it.cause }.toList()
         val reload = chain.firstOrNull { it is SabrReloadPlayerError } as? SabrReloadPlayerError
+        val sabr = chain.firstNotNullOfOrNull { sabrFailureKind(it) }
         val kind = when {
-            reload != null -> FailureKind.SABR_RELOAD
-            chain.any { it is SabrBackoffError } -> FailureKind.SABR_BACKOFF
-            chain.any { it is SabrPoTokenError } -> FailureKind.SABR_POTOKEN
+            sabr != null -> sabr
             error.type == ExoPlaybackException.TYPE_OUT_OF_MEMORY -> FailureKind.OUT_OF_MEMORY
             error.type == ExoPlaybackException.TYPE_SOURCE -> FailureKind.SOURCE
             error.type == ExoPlaybackException.TYPE_RENDERER -> when (player.getRendererType(error.rendererIndex)) {
@@ -311,6 +349,8 @@ class PlaybackController(
             }
             else -> FailureKind.UNEXPECTED
         }
+        // The last segment failed: the video is over, don't reload it.
+        if (error.type == ExoPlaybackException.TYPE_SOURCE && isNearEnd() && hasAutoplayNext()) { onEnded(); return }
         // A subtitle problem must not kill playback: drop the caption and carry on.
         val subtitleError = error.type == ExoPlaybackException.TYPE_RENDERER &&
             player.getRendererType(error.rendererIndex) == C.TRACK_TYPE_TEXT
@@ -341,6 +381,7 @@ class PlaybackController(
         when (val r = recovery.onFailure(kind, message, token, posMs)) {
             is Recovery.GiveUp -> fail(r.message, retryable = true)
             is Recovery.Retry -> {
+                if (kind == FailureKind.SABR_BACKOFF) Repo.invalidateFormatCache() // the same formats would be told to back off again
                 if (r.reloadToken != null) Repo.reloadPlayerResponse(id, r.reloadToken)
                 if (r.switchClient) Repo.switchNextClient()
                 if (r.lowerQuality) {
@@ -413,5 +454,8 @@ class PlaybackController(
         const val SAVE_INTERVAL_MS = 5_000L
         const val TICK_MS = 1_000L
         const val RETRY_DELAY_MS = 800L
+        const val STALL_TICKS = 20
+        const val NEAR_END_MS = 3_000L
+        const val POTOKEN_GRACE_MS = 58_000L
     }
 }

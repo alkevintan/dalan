@@ -27,6 +27,8 @@ data class AudioTrack(
     val itag: Int = 0,
     val channelCount: Int = 2,
     val isDrc: Boolean = false,
+    /** "Voice boost" variant: opt-in on YouTube, so never picked while a plain track exists. */
+    val isVoiceBoost: Boolean = false,
     /** Language label as built by MediaServiceCore, e.g. "English (original)"; null for single-track videos. */
     val language: String? = null,
     /** Original / default audio track (or the video has only one language). */
@@ -219,9 +221,9 @@ object TrackPolicy {
         }
         val groups = stereo.groupBy { it.group }.toSortedMap().values.toList()
         val group = groups.minWithOrNull(compareBy<List<AudioTrack>> { langRank(it) }.thenBy { it.first().group })!!
-        // Prefer non-DRC, then 140 > 139 > 251 > 250, then bitrate.
+        // Prefer no voice boost, then non-DRC, then 140 > 139 > 251 > 250, then bitrate.
         val best = group.sortedWith(
-            compareBy<AudioTrack> { it.isDrc }.thenBy { audioRank(it) }.thenByDescending { it.bitrate }
+            compareBy<AudioTrack> { it.isVoiceBoost }.thenBy { it.isDrc }.thenBy { audioRank(it) }.thenByDescending { it.bitrate }
         ).first()
         return Pick(best.group, listOf(best.index))
     }

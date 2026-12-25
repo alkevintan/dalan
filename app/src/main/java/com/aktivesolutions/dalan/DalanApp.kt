@@ -6,6 +6,7 @@ import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.ContentLanguage
 import com.aktivesolutions.dalan.data.Settings
+import com.aktivesolutions.dalan.player.SabrLiveHeadFetcher
 import com.aktivesolutions.dalan.player.Codecs
 import io.reactivex.exceptions.UndeliverableException
 import io.reactivex.plugins.RxJavaPlugins
@@ -37,6 +38,7 @@ class DalanApp : Application() {
         // so Repo.isSignedIn() is right as soon as MainActivity starts.
         try { YouTubeAccountManager.instance(YouTubeSignInService.instance()).init() } catch (e: Throwable) { Log.w("DalanApp", "account restore failed", e) }
 
+        SabrLiveHeadFetcher.install() // before any format info is fetched
         AppVisibility.register(this)
         ImageLoader.init(this)
         Filters.init(this)

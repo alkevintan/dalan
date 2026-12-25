@@ -71,7 +71,10 @@ class MediaSourceBuilder(private val context: Context) {
     fun fromSabrFormatInfo(f: MediaItemFormatInfo): MediaSource =
         SabrMediaSource.Factory(sabrChunkSourceFactory(), null)
             .setLoadErrorHandlingPolicy(SabrDefaultLoadErrorHandlingPolicy())
-            .createMediaSource(SabrManifestParser().parse(f))
+            .createMediaSource(SabrManifestParser().parse(f).also { m ->
+                // The server asks for a new session e.g. as the old one expires (~6 h): swap it in without stopping playback.
+                f.videoId?.let { m.setSessionRefresher(SabrSessionRefresher(it)) }
+            })
 
     fun fromDashFormatInfo(f: MediaItemFormatInfo): MediaSource =
         DashMediaSource.Factory(dashChunkSourceFactory(), null)

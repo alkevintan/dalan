@@ -115,7 +115,8 @@ object Repo {
     }
 
     fun switchNextClient() = manager.switchNextClient()
-    fun reloadPlayerResponse(videoId: String, token: String) = manager.reloadPlayerResponse(videoId, token)
+    fun invalidateFormatCache() = manager.invalidateFormatCache()
+    fun reloadPlayerResponse(videoId: String, token: String?) = manager.reloadPlayerResponse(videoId, token)
 
     private fun <T> ui(o: Observable<T>): Observable<T> =
         o.subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())

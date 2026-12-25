@@ -7,7 +7,7 @@ It resolves streams with SmartTube's [MediaServiceCore](https://github.com/yulis
 and plays them through SmartTube's ExoPlayer fork, which handles DASH, HLS and YouTube's SABR protocol.
 No Google account or Google Play Services is needed (signing in is optional).
 
-- Package `com.aktivesolutions.dalan`, version 0.2.0
+- Package `com.aktivesolutions.dalan`, version 0.3.0
 - minSdk 21 (Android 5.0), targetSdk 25
 - Native code: `armeabi-v7a`. This runs on 32-bit ARM devices and on 64-bit ARM devices that can run
   32-bit apps, which is most of them before about 2023. It won't run on 64-bit-only devices or on x86.
@@ -150,7 +150,7 @@ https://registry.aktivesolutions.com/repo?fingerprint=90A043263B2788E17BD12B9DAA
 ```
 Or sideload the APK from [GitHub Releases](https://github.com/alkevintan/dalan/releases), for example:
 ```
-adb install -r dalan-0.2.0.apk
+adb install -r dalan-0.3.0.apk
 ```
 Or copy it to the device (LocalSend, USB, a download) and open it with "Install unknown apps" allowed.
 
@@ -163,9 +163,8 @@ Or copy it to the device (LocalSend, USB, a download) and open it with "Install 
   client versions, SABR). To refresh it:
   1. Clone newer MediaServiceCore, SharedModules and SmartTube.
   2. Copy the modules listed in `THIRD_PARTY.md` over `third_party/`.
-  3. Re-apply the patches listed there: currently the `CronetManager` stub, the `isDisposed` check in
-     `YouTubeContentService`, the `NSigExtractor` regex, the lockup `getType()` handling in
-     `CommonHelper`/`CommonItems`, and the build files.
+  3. Re-apply every patch in that table (a 3-way merge against the old pinned commit does most of it), and compare
+     SmartTube's `ExoMediaSourceFactory`, `ErrorFixerController` and `VideoLoaderController` with Dalan's `player/` ports.
   4. Update the commits in `THIRD_PARTY.md`, rebuild, and run the smoke test.
 
   SmartTube's player fork (`exoplayer/`) and MediaServiceCore are developed in lockstep, so update them

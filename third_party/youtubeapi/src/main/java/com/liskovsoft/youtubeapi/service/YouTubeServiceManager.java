@@ -14,6 +14,7 @@ import com.liskovsoft.mediaserviceinterfaces.SignInService;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.youtubeapi.app.AppService;
+import com.liskovsoft.youtubeapi.app.PoTokenGate;
 import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate;
 import com.liskovsoft.youtubeapi.channelgroups.ChannelGroupServiceImpl;
 import com.liskovsoft.googlecommon.common.locale.LocaleManager;
@@ -90,8 +91,21 @@ public class YouTubeServiceManager implements ServiceManager {
     }
 
     @Override
-    public void refreshCacheIfNeeded() {
-        refreshCacheIfNeededInt();
+    public void invalidateFormatCache() {
+        FormatInfoWrapper.invalidateCache();
+    }
+
+    @Override
+    public void warmUpCacheIfNeeded() {
+        if (RxHelper.isAnyActionRunning(mRefreshCoreDataAction)) {
+            return;
+        }
+
+        mRefreshCoreDataAction =
+                RxHelper.execute(RxHelper.fromRunnable(() -> {
+                    getAppService().warmUpCacheIfNeeded(FormatInfoWrapper.getActualClient());
+                    PoTokenGate.getPoToken(FormatInfoWrapper.getActualClient());
+                }));
     }
 
     @Override
@@ -125,15 +139,6 @@ public class YouTubeServiceManager implements ServiceManager {
     @Override
     public void allowRestrictedVideos(boolean allow) {
         FormatInfoWrapper.allowRestrictedVideos(allow);
-    }
-
-    private void refreshCacheIfNeededInt() {
-        if (RxHelper.isAnyActionRunning(mRefreshCoreDataAction)) {
-            return;
-        }
-
-        mRefreshCoreDataAction =
-                RxHelper.execute(RxHelper.fromRunnable(() -> getAppService().refreshCacheIfNeeded(FormatInfoWrapper.getActualClient())));
     }
 
     @NonNull

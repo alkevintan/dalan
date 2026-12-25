@@ -1,8 +1,8 @@
-// DALAN: copied from SmartTube (MIT, Copyright (c) 2020-present yuliskov), commit 0000d7a14da287f1020aadbeaae9d5036b767931, common/.../exoplayer/errors/SabrDefaultLoadErrorHandlingPolicy.java; only the package line was changed.
+// DALAN: copied from SmartTube (MIT, Copyright (c) 2020-present yuliskov), commit e95c66287d8d0f1a33c1ab5b7c23073ec6c9cefe, common/.../exoplayer/errors/SabrDefaultLoadErrorHandlingPolicy.java; only the package line was changed.
 package com.aktivesolutions.dalan.player.smarttube;
 
 import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrPoTokenError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.PoTokenError;
 import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrBackoffError;
 import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrReloadPlayerError;
 import com.liskovsoft.sharedutils.helpers.Helpers;
@@ -42,7 +42,7 @@ public class SabrDefaultLoadErrorHandlingPolicy extends DashDefaultLoadErrorHand
             return C.TIME_UNSET; // fatal, no retry. Propagate to ErrorFixerController
         }
 
-        if (cause instanceof SabrPoTokenError) {
+        if (cause instanceof PoTokenError) {
             Log.e(TAG, "%s, errorCount: %s", cause.getMessage(), errorCount);
             return C.TIME_UNSET; // fatal, no retry. Propagate to ErrorFixerController
         }

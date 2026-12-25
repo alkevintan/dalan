@@ -204,6 +204,12 @@ class TrackPolicyTest {
         assertNotNull(TrackPolicy.pickAudio(listOf(a(0, 0, 380, 384_000, 6, aac = true))))
     }
 
+    @Test fun audioNeverPicksVoiceBoostWhileAPlainTrackExists() {
+        val t = listOf(a(0, 0, 140, 128_000).copy(isVoiceBoost = true), a(0, 1, 139, 48_000, drc = true))
+        assertEquals(Pick(0, listOf(1)), TrackPolicy.pickAudio(t))
+        assertEquals(Pick(0, listOf(0)), TrackPolicy.pickAudio(t.take(1)))
+    }
+
     @Test fun audioPrefersNonDrcThenItagOrder() {
         val t = listOf(a(0, 0, 140, 128_000, drc = true), a(0, 1, 251, 140_000), a(0, 2, 250, 70_000), a(0, 3, 139, 48_000))
         assertEquals(Pick(0, listOf(3)), TrackPolicy.pickAudio(t)) // 139 non-DRC beats DRC 140
