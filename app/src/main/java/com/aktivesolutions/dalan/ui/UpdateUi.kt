@@ -32,10 +32,11 @@ object UpdateUi {
         val now = System.currentTimeMillis()
         val last = s.prefs.getLong(KEY_LAST_CHECK, 0)
         if (!s.autoUpdateCheck || (now >= last && now - last < DAY_MS)) return // now < last: clock went back, check again
-        Updater.check().subscribe({ r ->
-            s.prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
-            if (r != null && r.version != s.prefs.getString(KEY_SKIPPED, null) && alive(activity)) showAvailable(activity, r, manual = false)
-        }, { })
+        val checked = { s.prefs.edit().putLong(KEY_LAST_CHECK, now).apply() }
+        Updater.check(activity).subscribe({ r ->
+            checked()
+            if (r.version != s.prefs.getString(KEY_SKIPPED, null) && alive(activity)) showAvailable(activity, r, manual = false)
+        }, { }, { checked() })
     }
 
     private fun alive(a: Activity) = !a.isFinishing && !(Build.VERSION.SDK_INT >= 17 && a.isDestroyed)
@@ -109,12 +110,12 @@ object UpdateUi {
             val msg = when (verdict) {
                 Updater.Verdict.NOT_OURS -> activity.getString(R.string.update_bad_package)
                 Updater.Verdict.NOT_NEWER -> activity.getString(R.string.update_not_newer)
-                else -> activity.getString(R.string.update_bad_signature, r.pageUrl)
+                else -> activity.getString(R.string.update_bad_signature, Updater.RELEASES_PAGE)
             }
             AlertDialog.Builder(activity)
                 .setMessage(msg)
                 .setPositiveButton(R.string.update_open_page) { _, _ ->
-                    try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.pageUrl))) } catch (_: ActivityNotFoundException) { }
+                    try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updater.RELEASES_PAGE))) } catch (_: ActivityNotFoundException) { }
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()

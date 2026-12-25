@@ -1,0 +1,13 @@
+Categories:
+  - Multimedia
+# MIT, but the registry lint only accepts the tags in lint_licenses in ~/fdroid-repo/config.yml.
+License: Unknown
+SourceCode: https://github.com/alkevintan/dalan
+IssueTracker: https://github.com/alkevintan/dalan/issues
+Name: Dalan
+Summary: Lightweight YouTube client for older devices
+Description: |-
+    Plays YouTube on phones, tablets and TV boxes that the official app has dropped, or that run it badly.
+    Needs Android 5.0 or later and a device that runs 32-bit ARM apps.
+    No Google account or Play Services needed; signing in is optional.
+    Background audio, captions, resume, content filters.

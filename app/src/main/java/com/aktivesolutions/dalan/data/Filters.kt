@@ -85,6 +85,33 @@ object Filters {
         return name
     }
 
+    // ---- Change notifications ----
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    private val notifyPosted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Listeners run on the main thread when something changes in the background (the AI slop list loaded or a
+     * channel lookup found a listed channel), so a visible screen can re-filter without waiting for onResume.
+     * Edits made through this object's own methods don't call them: the caller re-filters itself.
+     */
+    fun addListener(l: () -> Unit) { listeners.add(l) }
+    fun removeListener(l: () -> Unit) { listeners.remove(l) }
+
+    /** Something outside the rules changed what is hidden (AI slop settings, reports): screens re-filter on resume. */
+    fun notifyChanged() { version++ }
+
+    /** Like [notifyChanged], from any thread, and also re-filters visible screens. Coalesced over ~300 ms. */
+    fun notifyChangedSoon() {
+        if (!notifyPosted.compareAndSet(false, true)) return
+        main.postDelayed({
+            notifyPosted.set(false)
+            version++
+            for (l in listeners) l()
+        }, 300)
+    }
+
     private fun commit(newRules: List<FilterRule>) {
         rules = newRules
         matcherDirty = true
@@ -110,8 +137,8 @@ object Filters {
     fun hiddenBy(item: MediaItem, titleOnly: Boolean = false): FilterRule? {
         if (!enabled) return null
         val m = currentMatcher()
-        if (m.isEmpty()) return null
-        return m.hiddenBy(item.title, item.author, item.channelId, titleOnly)
+        if (!m.isEmpty()) m.hiddenBy(item.title, item.author, item.channelId, titleOnly)?.let { return it }
+        return if (AiSlop.hides(item, titleOnly)) AiSlop.rule else null
     }
 
     fun isHidden(item: MediaItem, titleOnly: Boolean = false): Boolean = hiddenBy(item, titleOnly) != null
@@ -120,11 +147,12 @@ object Filters {
     fun filter(items: List<MediaItem>, titleOnly: Boolean = false): List<MediaItem> {
         if (items.isEmpty() || !enabled) return items
         val m = currentMatcher()
-        if (m.isEmpty()) return items
+        val slop = AiSlop.enabled
+        if (m.isEmpty() && !slop) return items
         var out: ArrayList<MediaItem>? = null
         for (i in items.indices) {
             val item = items[i]
-            if (m.isHidden(item.title, item.author, item.channelId, titleOnly)) {
+            if (m.isHidden(item.title, item.author, item.channelId, titleOnly) || (slop && AiSlop.hides(item, titleOnly))) {
                 if (out == null) out = ArrayList<MediaItem>(items.size).also { l -> for (j in 0 until i) l.add(items[j]) }
             } else out?.add(item)
         }

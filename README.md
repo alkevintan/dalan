@@ -7,7 +7,7 @@ It resolves streams with SmartTube's [MediaServiceCore](https://github.com/yulis
 and plays them through SmartTube's ExoPlayer fork, which handles DASH, HLS and YouTube's SABR protocol.
 No Google account or Google Play Services is needed (signing in is optional).
 
-- Package `com.aktivesolutions.dalan`, version 0.1.1
+- Package `com.aktivesolutions.dalan`, version 0.2.0
 - minSdk 21 (Android 5.0), targetSdk 25
 - Native code: `armeabi-v7a`. This runs on 32-bit ARM devices and on 64-bit ARM devices that can run
   32-bit apps, which is most of them before about 2023. It won't run on 64-bit-only devices or on x86.
@@ -41,11 +41,19 @@ No Google account or Google Play Services is needed (signing in is optional).
   video to hide its channel, start a filter from its title, or tell YouTube "Not interested" (signed in).
   Filtering applies to feeds, search, channel pages, related videos and autoplay, never to History or to a video
   you open yourself.
+- **Hide AI slop (opt-in):** Settings > Content filters > Hide AI slop. Hides channels on the community
+  [AiSList](https://github.com/Override92/AiSList) blocklist of AI-generated content (about 70,000 channels, CC BY-NC 4.0).
+  The list is downloaded from GitHub only after you switch it on and is refreshed weekly. No AI model runs: Dalan looks up each new
+  channel's @handle once (through YouTube's oEmbed) and checks it against the list. "How strict" can also hide suspected
+  channels or titles with AI-generation words (`#aigenerated`, `ai cover`, `veo 3`…, editable). Long-press a video to report
+  a channel as AI slop, or, where a listed channel is still shown (its own page), to always show it. It follows the content
+  filter rules: never History or a video you open yourself.
 - **Content language:** Settings > Content > Content language picks the language YouTube uses for recommendations,
   trending, search and search suggestions. YouTube picks the country from your network location, so it can't be
   changed. Changing the language reloads the current feed.
-- **In-app updates:** checks GitHub Releases once a day (switch off in Settings > Updates) and offers to download,
-  verify (same package and signing key) and install the new APK. Settings > Updates > Check for updates runs it by hand.
+- **In-app updates:** checks the app registry (an F-Droid repo, see Install) once a day (switch off in Settings > Updates)
+  and offers to download, verify and install the new APK. It checks the repo's signing key, the APK's SHA-256, and that the
+  APK has the same package and signing key as the installed one. Settings > Updates > Check for updates runs it by hand.
 - **Settings:** account (sign in / out), max quality (360–1080p), allow 60 fps, prefer VP9 (shown only when the device has a
   hardware VP9 decoder), background play, autoplay next, caption language, theme, clear the image cache, licences.
 
@@ -112,10 +120,19 @@ cp app/build/outputs/apk/release/app-release.apk Dalan-0.1.1.apk
   asserts `containsMedia()`. Run it by hand on a device.
 
 ## Releasing
-1. Bump `versionCode` / `versionName` in `app/build.gradle.kts`, commit and push to `main`.
-2. Write release notes to a file and run `scripts/release.sh notes.md`. It builds the release APK, refuses to
-   continue if it is debug-signed, and creates the GitHub release `v<versionName>` with the APK attached.
-   The in-app updater finds it through the Releases API.
+1. Bump `versionCode` **and** `versionName` in `app/build.gradle.kts`, commit and push to `main`. The registry and the
+   updater compare `versionCode`.
+2. Write release notes to a file and run `scripts/release.sh notes.md`. It runs the unit tests, builds the
+   release APK, refuses to continue if it is debug-signed, and publishes it in two places:
+   - **The app registry** (F-Droid repo), with `~/fdroid-repo/bin/publish`. This is what F-Droid clients and the in-app
+     updater (0.2.0 and later) read. The first release pins the signing key. The listing text is `fdroid/com.aktivesolutions.dalan.yml`.
+   - **GitHub**, as release `v<versionName>`. The updater in 0.1.3 and 0.1.4 only looks there, so keep this step until
+     no device runs those builds.
+
+Roll back with `~/fdroid-repo/bin/rollback <timestamp>`; devices that already updated need a fix with a higher
+`versionCode`. The registry's index doesn't carry release notes yet, so the update dialog says "No release notes".
+`app/src/test/resources/repo/` is a copy of the registry's public `entry.jar` and `index-v2.json`; recopy both if the
+repo key changes (and update `RepoIndex.FINGERPRINT`).
 
 The release key is `~/.android/dalan-release.jks` (alias `dalan`); its passwords are in
 `~/.gradle/gradle.properties` as `DALAN_RELEASE_STORE_FILE`, `DALAN_RELEASE_STORE_PASSWORD`,
@@ -127,9 +144,13 @@ Users on the debug-signed 0.1.2 must uninstall once before installing 0.1.3 (And
 a different key), so in-app updating starts from 0.1.3 onwards.
 
 ## Install
-Sideload the APK, for example:
+Add this repo to an F-Droid client (F-Droid, Droid-ify, Neo Store) and install Dalan from it:
 ```
-adb install -r Dalan-0.1.1.apk
+https://registry.aktivesolutions.com/repo?fingerprint=90A043263B2788E17BD12B9DAA12BDF2241912918A7B57DCBFCE7BA6EFF6132C
+```
+Or sideload the APK from [GitHub Releases](https://github.com/alkevintan/dalan/releases), for example:
+```
+adb install -r dalan-0.2.0.apk
 ```
 Or copy it to the device (LocalSend, USB, a download) and open it with "Install unknown apps" allowed.
 

@@ -216,9 +216,14 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         service?.let { attach(it) }
         controller?.setVideoEnabled(true)
         handler.post(ticker)
+        Filters.addListener(filtersChanged)
     }
 
+    // A background change (AI slop list loaded, a related channel turned out to be listed): re-filter now.
+    private val filtersChanged: () -> Unit = { filtersSeen = Filters.version; infoAdapter.refilter() }
+
     override fun onStop() {
+        Filters.removeListener(filtersChanged)
         started = false
         visibleCount--
         handler.removeCallbacks(ticker)

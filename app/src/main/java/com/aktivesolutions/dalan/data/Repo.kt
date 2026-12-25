@@ -50,12 +50,12 @@ object Repo {
     fun channel(item: MediaItem): Observable<List<MediaGroup>> = feed(content.getChannelObserve(item))
     fun channel(channelId: String): Observable<List<MediaGroup>> = feed(content.getChannelObserve(channelId))
     fun group(item: MediaItem): Observable<MediaGroup> =
-        ui(content.getGroupObserve(item).timeout(TIMEOUT_S, TimeUnit.SECONDS))
+        ui(content.getGroupObserve(item).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
     fun suggest(q: String): Observable<List<String>> = ui(content.getSearchTagsObserve(q))
 
     fun continueGroup(g: MediaGroup): Observable<MediaGroup> =
-        ui(content.continueGroupObserve(g).timeout(TIMEOUT_S, TimeUnit.SECONDS))
+        ui(content.continueGroupObserve(g).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
     fun metadata(videoId: String): Observable<MediaItemMetadata> = ui(items.getMetadataObserve(videoId))
 
@@ -132,6 +132,8 @@ object Repo {
             val got = AtomicBoolean(false)
             ui(
                 o.take(FEED_PARTIALS.toLong())
+                    // AI slop filter (opt-in): look up the page's unknown channel handles before showing it (io thread, <= ~1.5 s).
+                    .doOnNext { AiSlop.prefetch(it) }
                     .doOnNext { got.set(true) }
                     .timeout(
                         Observable.timer(TIMEOUT_S, TimeUnit.SECONDS),

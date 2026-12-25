@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.data.ResumeStore
@@ -139,7 +140,12 @@ class PlaybackController(
         load(id, startMs)
         metaAction?.dispose()
         metaAction = Repo.metadata(id).subscribe({ m ->
-            if (id == videoId) { metadata = m; listener?.onMetadata(m); metadataObserver?.invoke() }
+            if (id == videoId) {
+                metadata = m
+                // AI slop filter: learn the related channels' handles in the background, before autoplay picks one.
+                AiSlop.prefetchAsync(m.suggestions.orEmpty().flatMap { it?.mediaItems.orEmpty() })
+                listener?.onMetadata(m); metadataObserver?.invoke()
+            }
         }, {
             Log.w(TAG, "metadata failed", it)
             if (id == videoId) { metadataFailed = true; listener?.onMetadataFailed() }

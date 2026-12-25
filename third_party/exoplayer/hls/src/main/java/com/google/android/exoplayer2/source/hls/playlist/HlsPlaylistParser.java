@@ -99,6 +99,7 @@ public final class HlsPlaylistParser implements ParsingLoadable.Parser<HlsPlayli
   private static final String KEYFORMAT_WIDEVINE_PSSH_BINARY =
       "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed";
   private static final String KEYFORMAT_WIDEVINE_PSSH_JSON = "com.widevine";
+  private static final String KEYFORMAT_CLEARKEY = "urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b";
 
   private static final String BOOLEAN_TRUE = "YES";
   private static final String BOOLEAN_FALSE = "NO";
@@ -847,6 +848,32 @@ public final class HlsPlaylistParser implements ParsingLoadable.Parser<HlsPlayli
       byte[] data = Base64.decode(uriString.substring(uriString.indexOf(',')), Base64.DEFAULT);
       byte[] psshData = PsshAtomUtil.buildPsshAtom(C.PLAYREADY_UUID, data);
       return new SchemeData(C.PLAYREADY_UUID, MimeTypes.VIDEO_MP4, psshData);
+    } else if (KEYFORMAT_CLEARKEY.equals(keyFormat)) {
+      // ClearKey: the manifest carries the KID (base64) in the data: URI; the key itself is
+      // provided out-of-band (LocalMediaDrmCallback). Build a version-1 PSSH holding the KID so the
+      // platform ClearKey CDM can parse it. Hoops patch.
+      String uriString = parseStringAttr(line, REGEX_URI, variableDefinitions);
+      int comma = uriString.indexOf(',');
+      if (!uriString.startsWith("data:") || comma < 0) {
+        throw new ParserException("ClearKey KEY URI must be a data: URI holding the KID: " + line);
+      }
+      byte[] keyId;
+      try {
+        keyId = Base64.decode(uriString.substring(comma + 1), Base64.DEFAULT);
+      } catch (IllegalArgumentException e) {
+        throw new ParserException(e);
+      }
+      if (keyId.length != 16) {
+        throw new ParserException("ClearKey KID must be 16 bytes, got " + keyId.length);
+      }
+      java.nio.ByteBuffer keyIdBuffer = java.nio.ByteBuffer.wrap(keyId);
+      java.util.UUID keyIdUuid =
+          new java.util.UUID(keyIdBuffer.getLong(), keyIdBuffer.getLong());
+      // version-1 PSSH: system ID (Common PSSH) + KID list, no trailing data payload.
+      byte[] psshData =
+          PsshAtomUtil.buildPsshAtom(
+              C.COMMON_PSSH_UUID, new java.util.UUID[] {keyIdUuid}, null);
+      return new SchemeData(C.CLEARKEY_UUID, MimeTypes.VIDEO_MP4, psshData);
     }
     return null;
   }

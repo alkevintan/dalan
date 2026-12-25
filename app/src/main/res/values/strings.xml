@@ -72,6 +72,16 @@
     <string name="pref_caption_lang">Caption language</string>
     <string name="pref_clear_cache">Clear image cache</string>
     <string name="pref_cache_cleared">Image cache cleared.</string>
+    <string-array name="slop_level_entries">
+        <item>@string/slop_level_list</item>
+        <item>@string/slop_level_warn</item>
+        <item>@string/slop_level_titles</item>
+    </string-array>
+    <string-array name="slop_level_values" translatable="false">
+        <item>list</item>
+        <item>warn</item>
+        <item>titles</item>
+    </string-array>
     <string-array name="theme_entries">
         <item>System default</item>
         <item>Light</item>
@@ -177,6 +187,35 @@
     <string name="filter_hide_like">Hide videos like this…</string>
     <string name="filter_not_interested">Not interested</string>
     <string name="filter_channel_hidden">Added to \u201c%1$s\u201d</string>
+
+    <!-- AI slop filter (opt-in; community list: AiSList) -->
+    <string name="slop_rule_name">AI slop</string>
+    <string name="pref_slop">Hide AI slop</string>
+    <string name="pref_slop_sum">Hides channels on the community AiSList blocklist of AI-generated content. Downloads about 1 MB from GitHub, refreshed weekly.</string>
+    <string name="pref_slop_confirm_title">Hide AI slop?</string>
+    <string name="pref_slop_confirm_msg">Dalan will download the AiSList community blocklist (about 70,000 channels, ~1 MB) from GitHub and refresh it weekly. To tell which channel a video comes from, Dalan asks YouTube once per new channel. Nothing about you is sent anywhere else.\n\nThe list is maintained by volunteers and can be wrong: long-press a video to always show a channel, or to report one yourself.</string>
+    <string name="pref_slop_confirm_ok">Turn on</string>
+    <string name="pref_slop_level">How strict</string>
+    <string name="slop_level_list">Confirmed AI channels</string>
+    <string name="slop_level_warn">Also suspected AI channels</string>
+    <string name="slop_level_titles">Also AI words in titles</string>
+    <string name="pref_slop_status">AI slop list</string>
+    <string name="slop_status_none">Not downloaded yet. Tap to download.</string>
+    <string name="slop_status_syncing">Downloading…</string>
+    <string name="slop_status_ok">%1$s channels · updated %2$s. Tap to update now.</string>
+    <string name="slop_status_error">Couldn\'t update (%1$s). Tap to try again.</string>
+    <string name="pref_slop_terms">AI words in titles</string>
+    <string name="pref_slop_terms_sum">Used only at the strictest level</string>
+    <string name="pref_slop_manage">Your AI slop choices</string>
+    <string name="slop_manage_empty">You haven\'t reported or allowed any channel yet. Long-press a video to do so.</string>
+    <string name="slop_manage_reported">%1$s · reported as AI slop</string>
+    <string name="slop_manage_allowed">%1$s · always shown</string>
+    <string name="slop_manage_remove">Remove selected</string>
+    <string name="slop_manage_suggest">Suggest to AiSList</string>
+    <string name="slop_report">AI slop: hide \u201c%1$s\u201d</string>
+    <string name="slop_reported">\u201c%1$s\u201d hidden as AI slop</string>
+    <string name="slop_allow">Not AI slop: always show \u201c%1$s\u201d</string>
+    <string name="slop_allowed">\u201c%1$s\u201d will always be shown</string>
     <string name="pref_content">Content</string>
     <string name="pref_content_language">Content language</string>
     <string name="pref_country">Country</string>

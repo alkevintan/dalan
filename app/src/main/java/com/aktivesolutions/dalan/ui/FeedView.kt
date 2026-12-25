@@ -185,6 +185,19 @@ class FeedView(context: Context) : FrameLayout(context) {
         render()
     }
 
+    // A background change (AI slop list loaded, a channel lookup found a listed channel): re-filter while shown.
+    private val filtersChanged: () -> Unit = { if (filterEnabled) reapplyFilters() }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        Filters.addListener(filtersChanged)
+    }
+
+    override fun onDetachedFromWindow() {
+        Filters.removeListener(filtersChanged)
+        super.onDetachedFromWindow()
+    }
+
     /** Re-runs the content filters over what is already loaded (no network). */
     fun reapplyFilters() {
         if (!hasContent) return

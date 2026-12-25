@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.widget.Toast
 import com.aktivesolutions.dalan.R
+import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
@@ -32,6 +33,25 @@ object FilterUi {
                 val msg = if (Filters.enabled) R.string.filter_channel_hidden else R.string.filter_channel_hidden_paused
                 Toast.makeText(context, context.getString(msg, rule), Toast.LENGTH_SHORT).show()
                 onChanged()
+            }
+        }
+        if (filtersApply && AiSlop.enabled && !channelId.isNullOrEmpty()) {
+            val author = item.author?.takeIf { it.isNotBlank() } ?: channelId
+            if (AiSlop.isListedChannel(item) && !AiSlop.isAllowed(channelId)) {
+                // Shown where listed channels stay visible (a channel page): the community list can be wrong.
+                labels.add(context.getString(R.string.slop_allow, author))
+                actions.add {
+                    AiSlop.allow(channelId, author)
+                    Toast.makeText(context, context.getString(R.string.slop_allowed, author), Toast.LENGTH_SHORT).show()
+                    onChanged()
+                }
+            } else {
+                labels.add(context.getString(R.string.slop_report, author))
+                actions.add {
+                    AiSlop.report(channelId, author)
+                    Toast.makeText(context, context.getString(R.string.slop_reported, author), Toast.LENGTH_SHORT).show()
+                    onChanged()
+                }
             }
         }
         if (filtersApply) {

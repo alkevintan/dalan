@@ -69,6 +69,27 @@
             android:summary="@string/pref_filters_enabled_sum"
             android:defaultValue="true" />
         <Preference android:key="filters" android:title="@string/pref_filters_manage" />
+        <CheckBoxPreference
+            android:key="ai_slop_enabled"
+            android:title="@string/pref_slop"
+            android:summary="@string/pref_slop_sum"
+            android:defaultValue="false" />
+        <ListPreference
+            android:key="ai_slop_level"
+            android:dependency="ai_slop_enabled"
+            android:title="@string/pref_slop_level"
+            android:entries="@array/slop_level_entries"
+            android:entryValues="@array/slop_level_values"
+            android:defaultValue="list"
+            android:summary="%s" />
+        <Preference android:key="ai_slop_status" android:dependency="ai_slop_enabled" android:title="@string/pref_slop_status" />
+        <EditTextPreference
+            android:key="ai_slop_terms"
+            android:dependency="ai_slop_enabled"
+            android:title="@string/pref_slop_terms"
+            android:summary="@string/pref_slop_terms_sum"
+            android:dialogMessage="@string/filter_terms_hint" />
+        <Preference android:key="ai_slop_manage" android:dependency="ai_slop_enabled" android:title="@string/pref_slop_manage" />
     </PreferenceCategory>
     <PreferenceCategory android:key="cat_updates" android:title="@string/pref_updates_cat">
         <Preference android:key="check_update" android:title="@string/pref_check_update" />

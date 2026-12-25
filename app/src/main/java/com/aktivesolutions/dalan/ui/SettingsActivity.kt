@@ -18,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.aktivesolutions.dalan.R
+import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.player.Codecs
@@ -48,6 +49,7 @@ class SettingsActivity : ThemedActivity() {
             }
             setupContentLanguage()
             setupUpdates()
+            setupAiSlop()
             findPreference("theme").setOnPreferenceChangeListener { _, _ ->
                 // The new value is saved after this returns; restyle this screen once it has been.
                 activity.window.decorView.post { (activity as? ThemedActivity)?.checkTheme() }
@@ -75,6 +77,76 @@ class SettingsActivity : ThemedActivity() {
             lp.setOnPreferenceChangeListener { _, v -> ContentLanguage.apply(v as String); true }
         }
 
+        // ---- AI slop (opt-in) ----
+
+        private fun setupAiSlop() {
+            findPreference(AiSlop.KEY_ENABLED).setOnPreferenceChangeListener { pref, v ->
+                if (v != true) return@setOnPreferenceChangeListener true
+                // Opt-in: say what gets downloaded before anything is.
+                AlertDialog.Builder(activity)
+                    .setTitle(R.string.pref_slop_confirm_title)
+                    .setMessage(R.string.pref_slop_confirm_msg)
+                    .setPositiveButton(R.string.pref_slop_confirm_ok) { _, _ -> (pref as android.preference.CheckBoxPreference).isChecked = true }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
+                false
+            }
+            (findPreference(AiSlop.KEY_TERMS) as android.preference.EditTextPreference).let { p ->
+                if (p.text == null) p.text = AiSlop.DEFAULT_TERMS
+                p.editText.setSingleLine(false)
+                p.editText.minLines = 4
+            }
+            findPreference("ai_slop_status").setOnPreferenceClickListener { AiSlop.sync(force = true); refreshAiSlop(); true }
+            findPreference("ai_slop_manage").setOnPreferenceClickListener { showSlopChoices(); true }
+        }
+
+        private val slopStatus: () -> Unit = { if (isAdded) refreshAiSlop() }
+
+        private fun refreshAiSlop() {
+            val p: Preference = findPreference("ai_slop_status") ?: return
+            val err = AiSlop.lastError
+            p.summary = when {
+                AiSlop.syncing -> getString(R.string.slop_status_syncing)
+                err != null -> getString(R.string.slop_status_error, err)
+                AiSlop.listSize == 0 -> getString(R.string.slop_status_none)
+                else -> getString(R.string.slop_status_ok,
+                    java.text.NumberFormat.getIntegerInstance().format(AiSlop.listSize + AiSlop.warnSize),
+                    java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(AiSlop.lastSyncMs)))
+            }
+        }
+
+        private fun showSlopChoices() {
+            val ids = ArrayList<String>()
+            val labels = ArrayList<String>()
+            for ((id, name) in AiSlop.reportedChannels()) { ids.add(id); labels.add(getString(R.string.slop_manage_reported, name)) }
+            for ((id, name) in AiSlop.allowedChannels()) { ids.add(id); labels.add(getString(R.string.slop_manage_allowed, name)) }
+            val b = AlertDialog.Builder(activity).setTitle(R.string.pref_slop_manage)
+                .setNeutralButton(R.string.slop_manage_suggest) { _, _ ->
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/Override92/AiSList/issues/new?template=report-ai-channel.md")))
+                    } catch (_: Exception) { }
+                }
+            if (ids.isEmpty()) {
+                b.setMessage(R.string.slop_manage_empty).setPositiveButton(android.R.string.ok, null).show()
+                return
+            }
+            val checked = BooleanArray(ids.size)
+            b.setMultiChoiceItems(labels.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+                .setPositiveButton(R.string.slop_manage_remove) { _, _ -> AiSlop.forget(ids.filterIndexed { i, _ -> checked[i] }) }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+        }
+
+        override fun onStart() {
+            super.onStart()
+            AiSlop.statusListener = slopStatus
+        }
+
+        override fun onStop() {
+            if (AiSlop.statusListener === slopStatus) AiSlop.statusListener = null
+            super.onStop()
+        }
+
         private var updateAction: io.reactivex.disposables.Disposable? = null
         private var checking: ProgressDialog? = null
 
@@ -86,12 +158,15 @@ class SettingsActivity : ThemedActivity() {
                 checking = d
                 d.show()
                 updateAction?.dispose()
-                updateAction = Updater.check().subscribe({ r ->
+                updateAction = Updater.check(activity).subscribe({ r ->
                     d.dismiss()
-                    if (r == null) Toast.makeText(activity, R.string.update_latest, Toast.LENGTH_SHORT).show() else UpdateUi.showAvailable(activity, r, manual = true)
+                    UpdateUi.showAvailable(activity, r, manual = true)
                 }, {
                     d.dismiss()
                     Toast.makeText(activity, R.string.update_check_failed, Toast.LENGTH_LONG).show()
+                }, {
+                    d.dismiss()
+                    Toast.makeText(activity, R.string.update_latest, Toast.LENGTH_SHORT).show()
                 })
                 d.setOnCancelListener { updateAction?.dispose() }
                 true
@@ -111,6 +186,7 @@ class SettingsActivity : ThemedActivity() {
             super.onResume()
             refreshAccount()
             refreshFilters()
+            refreshAiSlop()
         }
 
         private fun refreshFilters() {

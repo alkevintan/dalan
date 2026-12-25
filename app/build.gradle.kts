@@ -12,9 +12,8 @@ android {
         applicationId = "com.aktivesolutions.dalan"
         minSdk = 21
         targetSdk = 25
-        versionCode = 5
-        versionName = "0.1.4"
-        buildConfigField("String", "UPDATE_REPO", "\"alkevintan/dalan\"")
+        versionCode = 6
+        versionName = "0.2.0"
         ndk { abiFilters += "armeabi-v7a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
