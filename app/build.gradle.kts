@@ -12,8 +12,8 @@ android {
         applicationId = "com.aktivesolutions.dalan"
         minSdk = 21
         targetSdk = 25
-        versionCode = 9
-        versionName = "0.4.1"
+        versionCode = 10
+        versionName = "0.4.2"
         ndk { abiFilters += "armeabi-v7a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

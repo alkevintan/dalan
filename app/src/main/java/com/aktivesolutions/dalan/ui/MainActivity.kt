@@ -111,6 +111,8 @@ class MainActivity : ThemedActivity() {
 
         val top = row(this)
         top.setPadding(edgeMargin, dp(this, 8), edgeMargin - dp(this, 12), dp(this, 8))
+        // Wider windows have the logo on the navigation rail.
+        if (compact) top.addView(logo(), LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)).apply { rightMargin = dp(this@MainActivity, 8) })
         val barBox = FrameLayout(this)
         search.bar.maxWidth = dp(this, 720)
         barBox.addView(search.bar, FrameLayout.LayoutParams(MATCH, dp(this, 48)))
@@ -139,12 +141,9 @@ class MainActivity : ThemedActivity() {
             shell.orientation = LinearLayout.HORIZONTAL
             val rail = NavigationRailView(this)
             rail.menuGravity = Gravity.TOP
-            val logo = FrameLayout(this)
-            logo.addView(ImageView(this).apply {
-                setImageResource(R.drawable.ic_launcher)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(dp(this, 40), dp(this, 40)))
-            rail.addHeaderView(logo)
+            val header = FrameLayout(this)
+            header.addView(logo(), FrameLayout.LayoutParams(dp(this, 40), dp(this, 40)))
+            rail.addHeaderView(header)
             fillNav(rail)
             // Phones in landscape are too low for every item.
             val scroll = ScrollView(this)
@@ -155,6 +154,12 @@ class MainActivity : ThemedActivity() {
             shell.addView(content, LinearLayout.LayoutParams(0, MATCH, 1f))
         }
         syncSelection()
+    }
+
+    /** The app icon, as decoration. */
+    private fun logo() = ImageView(this).apply {
+        setImageResource(R.drawable.ic_launcher)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private fun fillNav(v: NavigationBarView) {
