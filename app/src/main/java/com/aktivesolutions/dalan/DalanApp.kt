@@ -5,6 +5,7 @@ import android.util.Log
 import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.ContentLanguage
+import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Settings
 import com.aktivesolutions.dalan.player.SabrLiveHeadFetcher
 import com.aktivesolutions.dalan.player.Codecs
@@ -43,6 +44,7 @@ class DalanApp : Application() {
         ImageLoader.init(this)
         Filters.init(this)
         AiSlop.init(this)
+        PlayQueue.init(this)
         Codecs.warmUp()
 
         // Same as SmartTube's RxHelper.setupGlobalErrorHandler: errors that arrive after a subscriber

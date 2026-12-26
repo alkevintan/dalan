@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import androidx.core.view.MenuItemCompat
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.ContentLanguage
 import com.aktivesolutions.dalan.data.Filters
@@ -25,7 +26,7 @@ import io.reactivex.disposables.Disposable
  * Browse screen: a navigation rail (a bottom bar on phones), a search bar and the feed.
  *
  * Signed out, the destinations are the topic feeds that work without an account (Music is the default). Signed in, they are
- * Home (the default), Subscriptions, History and Topics, which holds the topic feeds as tabs. A signed-out Home is empty by
+ * Home (the default), Subscriptions, History, Playlists and Topics, which holds the topic feeds as tabs. A signed-out Home is empty by
  * design; if it returns rows anyway it is offered too, and the topics fold into Topics to keep the bar at five items or fewer.
  */
 class MainActivity : ThemedActivity() {
@@ -33,13 +34,16 @@ class MainActivity : ThemedActivity() {
         HOME(R.string.home, R.drawable.ic_nav_home, false),
         SUBS(R.string.subscriptions, R.drawable.ic_nav_subscriptions, false),
         HISTORY(R.string.history, R.drawable.ic_nav_history, false),
+        PLAYLISTS(R.string.playlists, R.drawable.ic_nav_playlists, false),
         MUSIC(R.string.music, R.drawable.ic_nav_music, true),
         GAMING(R.string.gaming, R.drawable.ic_nav_gaming, true),
         NEWS(R.string.news, R.drawable.ic_nav_news, true),
         SPORTS(R.string.sports, R.drawable.ic_nav_sports, true),
         LIVE(R.string.live, R.drawable.ic_nav_live, true);
 
-        val sections get() = this != SUBS && this != HISTORY
+        /** Needs an account. */
+        val personal get() = this == SUBS || this == HISTORY || this == PLAYLISTS
+        val sections get() = !personal
     }
 
     private lateinit var feed: FeedView
@@ -85,7 +89,7 @@ class MainActivity : ThemedActivity() {
     private fun updateDestinations() {
         homeProbe?.dispose()
         if (!signedIn) {
-            if (tab == Tab.SUBS || tab == Tab.HISTORY) tab = Tab.MUSIC
+            if (tab.personal) tab = Tab.MUSIC
             homeShown = tab == Tab.HOME
             if (!homeShown) probeHome()
         } else homeShown = true
@@ -168,10 +172,15 @@ class MainActivity : ThemedActivity() {
         v.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
         val items = when {
             !foldTopics -> Tab.values().filter { it.topic }
-            signedIn -> listOf(Tab.HOME, Tab.SUBS, Tab.HISTORY)
+            signedIn -> listOf(Tab.HOME, Tab.SUBS, Tab.HISTORY, Tab.PLAYLISTS)
             else -> listOf(Tab.HOME)
         }
-        items.forEachIndexed { i, t -> v.menu.add(0, t.ordinal + 1, i, t.label).setIcon(t.icon) }
+        // Five destinations leave a phone no room for the whole word.
+        val short = v is BottomNavigationView
+        items.forEachIndexed { i, t ->
+            val item = v.menu.add(0, t.ordinal + 1, i, if (short && t == Tab.SUBS) R.string.subscriptions_short else t.label).setIcon(t.icon)
+            MenuItemCompat.setContentDescription(item, getString(t.label))
+        }
         if (foldTopics) v.menu.add(0, TOPICS_ID, items.size, R.string.topics).setIcon(R.drawable.ic_nav_topics)
         v.setOnItemSelectedListener { item ->
             if (!syncing) select(if (item.itemId == TOPICS_ID) lastTopic else Tab.values()[item.itemId - 1])
@@ -210,7 +219,7 @@ class MainActivity : ThemedActivity() {
         val now = Repo.isSignedIn()
         if (now == signedIn) return
         signedIn = now
-        val valid = if (now) true else tab != Tab.HOME && tab != Tab.SUBS && tab != Tab.HISTORY
+        val valid = if (now) true else tab != Tab.HOME && !tab.personal
         // Signing in: land on Home. Signing out: only move if the current tab vanished.
         if (now || !valid) tab = defaultTab()
         updateDestinations()
@@ -262,12 +271,13 @@ class MainActivity : ThemedActivity() {
 
     private fun load() {
         loadAction?.dispose()
-        feed.filterEnabled = tab != Tab.HISTORY // watch history is a record: never hide anything in it
+        feed.filterEnabled = tab != Tab.HISTORY && tab != Tab.PLAYLISTS // the user's own records: never hide anything in them
         feed.showLoading()
         val source = when (tab) {
             Tab.HOME -> Repo.home()
             Tab.SUBS -> Repo.subscriptions()
             Tab.HISTORY -> Repo.history()
+            Tab.PLAYLISTS -> Repo.playlists()
             Tab.MUSIC -> Repo.music()
             Tab.GAMING -> Repo.gaming()
             Tab.NEWS -> Repo.news()

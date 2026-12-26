@@ -21,6 +21,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import com.aktivesolutions.dalan.R
+import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.ui.PlayerActivity
 import com.google.android.exoplayer2.DefaultLoadControl
 import com.google.android.exoplayer2.DefaultRenderersFactory
@@ -86,6 +87,9 @@ class PlaybackService : Service() {
         }
     }
 
+    /** The Next action comes and goes with the queue. */
+    private val queueListener: () -> Unit = { if (!closed) refresh() }
+
     private val tick = object : Runnable {
         override fun run() {
             if (!isActivelyPlaying()) { sessionTick = false; return }
@@ -112,11 +116,13 @@ class PlaybackService : Service() {
         controller = PlaybackController(this, player, selector)
         player.addListener(playerListener)
         controller.metadataObserver = { updateMetadata(); refresh() }
+        PlayQueue.addListener(queueListener)
 
         session = MediaSession(this, "Dalan")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() { player.playWhenReady = true }
             override fun onPause() { player.playWhenReady = false }
+            override fun onSkipToNext() { controller.playNext() }
             override fun onSeekTo(pos: Long) { player.seekTo(pos) }
             override fun onStop() { closeService() }
         })
@@ -131,6 +137,7 @@ class PlaybackService : Service() {
         if (intent?.action != ACTION_CLOSE) closed = false
         when (intent?.action) {
             ACTION_TOGGLE -> player.playWhenReady = !player.playWhenReady
+            ACTION_NEXT -> controller.playNext()
             ACTION_CLOSE -> closeService()
         }
         return START_NOT_STICKY
@@ -172,7 +179,8 @@ class PlaybackService : Service() {
         val speed = if (ready && player.playWhenReady) player.playbackParameters.speed else 0f
         session.setPlaybackState(
             PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
+                .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP or
+                    (if (controller.canSkip) PlaybackState.ACTION_SKIP_TO_NEXT else 0))
                 .setState(state, player.currentPosition.coerceAtLeast(0), speed)
                 .setBufferedPosition(player.bufferedPosition.coerceAtLeast(0))
                 .build()
@@ -257,8 +265,12 @@ class PlaybackService : Service() {
                 if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 getString(R.string.play_pause), servicePending(ACTION_TOGGLE, 1)
             )
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.close), servicePending(ACTION_CLOSE, 2))
-            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1))
+        val skip = controller.canSkip
+        if (skip) b.addAction(android.R.drawable.ic_media_next, getString(R.string.play_next_now), servicePending(ACTION_NEXT, 4))
+        val style = Notification.MediaStyle().setMediaSession(session.sessionToken)
+        if (skip) style.setShowActionsInCompactView(0, 1, 2) else style.setShowActionsInCompactView(0, 1)
+        b.addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.close), servicePending(ACTION_CLOSE, 2))
+            .setStyle(style)
         return b.build()
     }
 
@@ -274,6 +286,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        PlayQueue.removeListener(queueListener)
         stateObservers.clear()
         handler.removeCallbacksAndMessages(null)
         releaseLocks()
@@ -292,6 +305,7 @@ class PlaybackService : Service() {
             private set
 
         const val ACTION_TOGGLE = "com.aktivesolutions.dalan.TOGGLE"
+        const val ACTION_NEXT = "com.aktivesolutions.dalan.NEXT"
         const val ACTION_CLOSE = "com.aktivesolutions.dalan.CLOSE"
         private const val CHANNEL_ID = "playback"
         private const val NOTIF_ID = 1

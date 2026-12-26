@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Log
 import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
+import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.data.ResumeStore
 import com.aktivesolutions.dalan.data.Settings
@@ -82,6 +83,10 @@ class PlaybackController(
     /** Playlist id of the mix being played, or null. */
     val mixId: String? get() = mix.id
 
+    private class Next(val videoId: String, val mixId: String?)
+    /** Where the mix goes on once the queue that interrupted it has played. */
+    private var afterQueue: Next? = null
+
     private var formatAction: Disposable? = null
     private var metaAction: Disposable? = null
     private var sessionMaxHeight: Int? = null // lowered after renderer/OOM errors
@@ -114,7 +119,7 @@ class PlaybackController(
         if (++bufferingTicks < STALL_TICKS) return
         bufferingTicks = 0
         if (isNearEnd()) {
-            if (hasAutoplayNext()) onEnded() else player.playWhenReady = false
+            if (hasNextAtEnd()) onEnded() else player.playWhenReady = false
             return
         }
         val e = (player.currentManifest as? SabrManifest)?.unthrownError ?: return
@@ -137,7 +142,8 @@ class PlaybackController(
         return formatInfo?.isLive != true && dur != C.TIME_UNSET && dur > 0 && dur - player.currentPosition < NEAR_END_MS
     }
 
-    private fun hasAutoplayNext() = settings.autoplayNext && nextVideoId() != null
+    /** The queue plays on even with autoplay off: the user asked for those videos. */
+    private fun hasNextAtEnd() = PlayQueue.size > 0 || (settings.autoplayNext && (afterQueue != null || nextVideoId() != null))
 
     private fun isPlaying() = player.playWhenReady &&
         (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
@@ -169,10 +175,12 @@ class PlaybackController(
     fun open(id: String, startSeconds: Int = 0, force: Boolean = false, mixId: String? = null) {
         if (!force && id == videoId && player.playbackState != Player.STATE_IDLE) {
             if (mixId != null && mixId != mix.id) { mix.onOpened(id, mixId); loadMetadata(id) }
+            PlayQueue.remove(id)
             return
         }
         savePosition()
         mix.onOpened(id, mixId)
+        afterQueue = null
         if (id != videoId) captionsFailed = false
         videoId = id
         metadata = null
@@ -188,6 +196,7 @@ class PlaybackController(
         val startMs = if (startSeconds > 0) startSeconds * 1000L else resume.resumeFor(id)
         load(id, startMs)
         loadMetadata(id)
+        PlayQueue.remove(id) // last: the listener still finds its title there
     }
 
     private fun loadMetadata(id: String) {
@@ -365,7 +374,7 @@ class PlaybackController(
             else -> FailureKind.UNEXPECTED
         }
         // The last segment failed: the video is over, don't reload it.
-        if (error.type == ExoPlaybackException.TYPE_SOURCE && isNearEnd() && hasAutoplayNext()) { onEnded(); return }
+        if (error.type == ExoPlaybackException.TYPE_SOURCE && isNearEnd() && hasNextAtEnd()) { onEnded(); return }
         // A subtitle problem must not kill playback: drop the caption and carry on.
         val subtitleError = error.type == ExoPlaybackException.TYPE_RENDERER &&
             player.getRendererType(error.rendererIndex) == C.TRACK_TYPE_TEXT
@@ -422,9 +431,25 @@ class PlaybackController(
     private fun onEnded() {
         val id = videoId ?: return
         resume.save(id, 0, 0) // finished: forget the position
-        if (!settings.autoplayNext) return
-        val next = nextVideoId() ?: return
-        open(next, mixId = mix.id)
+        if (hasNextAtEnd()) playNext()
+    }
+
+    /** Cheap enough for every state update: whether [playNext] is worth offering. */
+    val canSkip: Boolean
+        get() = videoId != null && (PlayQueue.size > 0 || afterQueue != null || metadata?.nextVideo != null || !metadata?.suggestions.isNullOrEmpty())
+
+    /** Plays the first video of the queue, else the next one of the mix, else a related one. False if there is nothing to play. */
+    fun playNext(): Boolean {
+        val queued = PlayQueue.first
+        if (queued != null) {
+            val back = afterQueue ?: mix.id?.let { m -> nextInMix()?.let { Next(it, m) } }
+            open(queued.id, force = true) // the video that just ended can be queued to play again
+            afterQueue = back?.takeIf { it.videoId != queued.id }
+            return true
+        }
+        val next = afterQueue ?: nextVideoId()?.let { Next(it, mix.id) } ?: return false
+        open(next.videoId, mixId = next.mixId)
+        return true
     }
 
     /** Videos the user dismissed ("Not interested"): autoplay never picks them this session. */
@@ -432,11 +457,16 @@ class PlaybackController(
 
     fun skipForAutoplay(videoId: String) { skipped.add(videoId) }
 
+    private fun suggestions() = metadata?.suggestions?.asSequence()?.flatMap { it.mediaItems?.asSequence() ?: emptySequence() }
+        ?.filter { !it.videoId.isNullOrEmpty() }?.toList() ?: emptyList()
+
+    private fun nextInMix(): String? =
+        mix.next(suggestions()) { it.videoId in skipped || PlayQueue.find(it.videoId) != null || Filters.isHidden(it) }
+
     private fun nextVideoId(): String? {
         val m = metadata ?: return null
-        val suggestions = m.suggestions?.asSequence()?.flatMap { it.mediaItems?.asSequence() ?: emptySequence() }
-            ?.filter { !it.videoId.isNullOrEmpty() }?.toList() ?: emptyList()
-        mix.next(suggestions) { it.videoId in skipped || Filters.isHidden(it) }?.let { return it }
+        nextInMix()?.let { return it }
+        val suggestions = suggestions()
         // Autoplay never lands on a video the content filters hide. m.nextVideo carries no author / channel id, so
         // also test the suggestion entry for the same video, which does.
         val next = m.nextVideo

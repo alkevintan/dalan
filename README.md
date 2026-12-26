@@ -7,7 +7,7 @@ It resolves streams with SmartTube's [MediaServiceCore](https://github.com/yulis
 and plays them through SmartTube's ExoPlayer fork, which handles DASH, HLS and YouTube's SABR protocol.
 No Google account or Google Play Services is needed (signing in is optional).
 
-- Package `com.aktivesolutions.dalan`, version 0.4.2
+- Package `com.aktivesolutions.dalan`, version 0.5.0
 - minSdk 21 (Android 5.0), targetSdk 25
 - Native code: `armeabi-v7a`. This runs on 32-bit ARM devices and on 64-bit ARM devices that can run
   32-bit apps, which is most of them before about 2023. It won't run on 64-bit-only devices or on x86.
@@ -16,7 +16,7 @@ No Google account or Google Play Services is needed (signing in is optional).
 - **Feeds that work without an account:** Music (the default when signed out), Gaming, News, Sports and Live.
   Feeds show rows of cards, or a grid (a list on phones) with infinite scroll.
 - **Sign in with a code:** Settings > Account shows a code to enter at `yt.be/activate` (the YouTube TV
-  device flow). Once signed in, the destinations are Home (the default), Subscriptions, History and Topics,
+  device flow). Once signed in, the destinations are Home (the default), Subscriptions, History, Playlists and Topics,
   which holds the five topic feeds as tabs. Sign out from the same place.
 - **Light and dark theme:** Settings > Appearance > Theme (System default, Light or Dark). System follows the
   device's night mode on Android 10+ and is dark on older versions. The Material 3 colour roles are generated from the
@@ -35,6 +35,12 @@ No Google account or Google Play Services is needed (signing in is optional).
     speed 0.5–2× (a text label) and fullscreen.
 - **Background audio** through a foreground service, with a MediaStyle notification and a MediaSession
   (lock-screen and media-key control). It handles audio focus and pauses when headphones are unplugged.
+- **Queue:** long-press a video for Play next or Add to queue. The queue plays before autoplay (also with autoplay off), then a mix it
+  interrupted goes on. Open it from the player or the bar at the bottom to reorder it, take videos out or clear it. It is kept when the app closes.
+  Next is in the player, the notification and on media keys.
+- **Comments:** open them below the video, with replies. Read only; no account needed.
+- **Your playlists** (signed in): browse them, Play all (up to 200 videos), save a video to one or take it out, and create new ones.
+- **Rate videos** (signed in): Like and Dislike below the video. Long-press a card for "Not interested" or "Don't recommend this channel".
 - **Resume position** for each video (300 most recent), and **autoplay** of the next related video.
 - **Opens links:** `youtube.com/watch`, `youtu.be`, `m.youtube.com` and `/shorts/` URLs, plus text
   shared from other apps.
@@ -82,7 +88,8 @@ from other devices are welcome. Open an issue with the model, Android version an
 ```
 app (Kotlin, platform Activities + plain Views + RecyclerView + Material Components)
  |- data/Repo          Rx wrapper over YouTubeServiceManager (io -> main thread)
- |- ui/*               MainActivity, SearchActivity, ChannelActivity, PlayerActivity, SettingsActivity,
+ |- data/PlayQueue     the user's queue (VideoQueue: pure Kotlin), saved in SharedPreferences
+ |- ui/*               MainActivity, SearchActivity, ChannelActivity, PlayerActivity, QueueActivity, SettingsActivity,
  |                     FeedView, SeekSlider, Ui (window size classes, shared widgets), ImageLoader (own: RGB_565, LruCache 1/8 heap, 4 workers, 20 MB disk cache)
  `- player/            PlaybackService (owns SimpleExoPlayer) + PlaybackController
                        MediaSourceBuilder  (port of SmartTube ExoMediaSourceFactory)
@@ -155,15 +162,15 @@ https://registry.aktivesolutions.com/repo?fingerprint=90A043263B2788E17BD12B9DAA
 ```
 Or sideload the APK from [GitHub Releases](https://github.com/alkevintan/dalan/releases), for example:
 ```
-adb install -r dalan-0.4.2.apk
+adb install -r dalan-0.5.0.apk
 ```
 Or copy it to the device (LocalSend, USB, a download) and open it with "Install unknown apps" allowed.
 
 ## Known limits
-- **Sign-in is read-only browsing:** Home, Subscriptions and History only; no likes, comments or playlist
-  management. The refresh token is stored unencrypted in a file in the app's internal storage by
+- **What signing in doesn't cover:** no writing or rating comments, no subscribing, and playlists can't be renamed, reordered or deleted.
+  YouTube has no "Interested" signal that MediaServiceCore can send; Like is the closest. The refresh token is stored unencrypted in a file in the app's internal storage by
   MediaServiceCore (`allowBackup` is off). Dalan doesn't report watch history, so videos watched in Dalan
-  won't appear in History. Playlists open as a plain grid.
+  won't appear in History.
 - **The resolver depends on YouTube internals and *will* break when YouTube changes** (n-sig, PoToken,
   client versions, SABR). To refresh it:
   1. Clone newer MediaServiceCore, SharedModules and SmartTube.

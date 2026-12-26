@@ -9,6 +9,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
+import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 
@@ -29,6 +30,16 @@ object FilterUi {
         val labels = ArrayList<String>()
         val actions = ArrayList<() -> Unit>()
         val channelId = item.channelId
+        if (PlayQueue.accepts(item)) {
+            icons.add(R.drawable.ic_queue_next); labels.add(context.getString(R.string.queue_play_next))
+            actions.add { queued(context, PlayQueue.add(listOf(item), next = true) > 0) }
+            icons.add(R.drawable.ic_queue); labels.add(context.getString(R.string.queue_add))
+            actions.add { queued(context, PlayQueue.add(listOf(item), next = false) > 0) }
+            if (Repo.isSignedIn()) {
+                icons.add(R.drawable.ic_playlist_add); labels.add(context.getString(R.string.playlist_save_menu))
+                actions.add { PlaylistUi.save(context, item.videoId) }
+            }
+        }
         if (filtersApply && !channelId.isNullOrEmpty()) {
             val author = item.author?.takeIf { it.isNotBlank() } ?: item.title.orEmpty()
             icons.add(R.drawable.ic_block); labels.add(context.getString(R.string.filter_hide_channel, author))
@@ -63,10 +74,22 @@ object FilterUi {
             // Commas would split the title into separate (far too broad) terms.
             actions.add { FilterEditDialog.show(context, null, item.title.orEmpty().replace(',', ' '), onChanged) }
         }
-        val token = item.feedbackToken
-        if (!token.isNullOrEmpty() && Repo.isSignedIn()) {
-            icons.add(R.drawable.ic_thumb_down); labels.add(context.getString(R.string.filter_not_interested))
-            actions.add { Repo.notInterested(token); onRemoved(item) }
+        if (Repo.isSignedIn()) {
+            fun feedback(kind: Repo.Feedback, icon: Int, label: Int) {
+                icons.add(icon); labels.add(context.getString(label))
+                actions.add {
+                    onRemoved(item)
+                    val app = context.applicationContext
+                    Repo.sendFeedback(kind, item).subscribe({ }, { Toast.makeText(app, R.string.feedback_failed, Toast.LENGTH_SHORT).show() })
+                }
+            }
+            if (!filtersApply) {
+                // In History the card's feedback token takes the video out of the watch history.
+                if (!item.feedbackToken.isNullOrEmpty()) feedback(Repo.Feedback.NOT_INTERESTED, R.drawable.ic_delete, R.string.history_remove)
+            } else {
+                if (Repo.canSend(Repo.Feedback.NOT_INTERESTED, item)) feedback(Repo.Feedback.NOT_INTERESTED, R.drawable.ic_thumb_down, R.string.filter_not_interested)
+                if (Repo.canSend(Repo.Feedback.NOT_THIS_CHANNEL, item)) feedback(Repo.Feedback.NOT_THIS_CHANNEL, R.drawable.ic_person_off, R.string.feedback_not_channel)
+            }
         }
         if (labels.isEmpty()) return
         lateinit var dialog: android.app.Dialog
@@ -91,4 +114,7 @@ object FilterUi {
             dialog = MaterialAlertDialogBuilder(context).setView(android.widget.ScrollView(context).apply { addView(menu) }).showSized(440)
         }
     }
+
+    private fun queued(context: Context, ok: Boolean) =
+        Toast.makeText(context, if (ok) R.string.queue_added else R.string.queue_full, Toast.LENGTH_SHORT).show()
 }

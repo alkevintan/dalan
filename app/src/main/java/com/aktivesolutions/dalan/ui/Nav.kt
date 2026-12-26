@@ -19,25 +19,32 @@ object Nav {
                 context.startActivity(i)
             }
             MediaItem.TYPE_PLAYLIST -> {
+                // One of the user's playlists can come with a first video too, but it has a page.
+                val hasPage = item.playlistId?.startsWith("RD") != true && (item.channelId?.startsWith("VL") == true || item.reloadPageKey != null)
                 // A mix has no page to browse (YouTube answers 400): it opens in the player, which fetches its list.
                 val first = item.videoId?.takeIf { it.isNotEmpty() } ?: MixQueue.seedVideoId(item.playlistId)
-                if (first != null) { openVideo(context, first, item.title, item.author, item.playlistId); return }
-                Repo.pendingItem = item
-                context.startActivity(
-                    Intent(context, ChannelActivity::class.java)
-                        .putExtra(ChannelActivity.EXTRA_NAME, item.title)
-                        .putExtra(ChannelActivity.EXTRA_PLAYLIST, true)
-                )
+                if (first != null && !hasPage) { openVideo(context, first, item.title, item.author, item.playlistId); return }
+                openPlaylistPage(context, item)
             }
             else -> {
                 val id = item.videoId
-                if (id.isNullOrEmpty()) {
+                if (id.isNullOrEmpty() && !item.playlistId.isNullOrEmpty()) openPlaylistPage(context, item) // a playlist kept on this device
+                else if (id.isNullOrEmpty()) {
                     Toast.makeText(context, R.string.unsupported_item, Toast.LENGTH_SHORT).show()
                 } else {
                     openVideo(context, id, item.title, item.author)
                 }
             }
         }
+    }
+
+    private fun openPlaylistPage(context: Context, item: MediaItem) {
+        Repo.pendingItem = item
+        context.startActivity(
+            Intent(context, ChannelActivity::class.java)
+                .putExtra(ChannelActivity.EXTRA_NAME, item.title)
+                .putExtra(ChannelActivity.EXTRA_PLAYLIST, true)
+        )
     }
 
     /**

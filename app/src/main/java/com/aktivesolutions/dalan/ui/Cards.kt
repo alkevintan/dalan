@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
+import com.aktivesolutions.dalan.data.QueuedVideo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import java.util.Locale
 
@@ -55,9 +56,20 @@ class CardHolder(v: View) : RecyclerView.ViewHolder(v) {
         ImageLoader.load(thumb, item.cardImageUrl, thumbW, thumbW * 9 / 16)
     }
 
+    fun bind(v: QueuedVideo, thumbW: Int) {
+        title.text = v.title
+        subtitle.text = v.author
+        badge.text = formatDuration(v.durationMs)
+        badge.setBackgroundResource(R.drawable.badge_bg)
+        badge.visibility = if (badge.text.isEmpty()) View.GONE else View.VISIBLE
+        ImageLoader.load(thumb, videoThumbUrl(v.id), thumbW, thumbW * 9 / 16)
+    }
+
     private val row = (v as LinearLayout).orientation == LinearLayout.HORIZONTAL
     private var badgeLive: Boolean? = null
 }
+
+internal fun videoThumbUrl(videoId: String) = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
 
 /** Inflates a list row ([thumbDp] wide thumbnail, text next to it). */
 internal fun rowHolder(parent: ViewGroup, thumbDp: Int, cornerDp: Int): CardHolder {

@@ -5,12 +5,15 @@ import com.liskovsoft.mediaserviceinterfaces.MediaItemService
 import com.liskovsoft.mediaserviceinterfaces.ServiceManager
 import com.liskovsoft.mediaserviceinterfaces.SignInService
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account
+import com.liskovsoft.mediaserviceinterfaces.data.CommentGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
+import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
 import io.reactivex.Completable
 import io.reactivex.Observable
 import io.reactivex.android.schedulers.AndroidSchedulers
@@ -61,6 +64,10 @@ object Repo {
     fun metadata(videoId: String, mixId: String? = null): Observable<MediaItemMetadata> =
         ui(if (mixId == null) items.getMetadataObserve(videoId) else items.getMetadataObserve(videoId, mixId, 0, null))
 
+    /** A page of comments, or of replies: [key] is the video's comments key, a comment's nested key or a page's next key. */
+    fun comments(key: String): Observable<CommentGroup> =
+        ui(manager.commentsService.getCommentsObserve(key).timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
     fun formatInfo(videoId: String): Observable<MediaItemFormatInfo> = ui(items.getFormatInfoObserve(videoId))
 
     // ---- Account (sign in with a code at yt.be/activate) ----
@@ -70,7 +77,10 @@ object Repo {
     /** Emits the user code once, then completes when the user approves it (blocks polling meanwhile). */
     fun signIn(): Observable<String> = ui(signInService.signInObserve())
 
-    fun isSignedIn(): Boolean = try { signInService.isSigned } catch (_: Throwable) { false }
+    /** Tests only: pretend to be signed in (or not). */
+    @Volatile internal var signedInForTest: Boolean? = null
+
+    fun isSignedIn(): Boolean = signedInForTest ?: try { signInService.isSigned } catch (_: Throwable) { false }
 
     fun account(): Account? = try { if (signInService.isSigned) signInService.selectedAccount else null } catch (_: Throwable) { null }
 
@@ -111,10 +121,66 @@ object Repo {
     private fun single(o: Observable<MediaGroup>): Observable<List<MediaGroup>> =
         ui(o.timeout(TIMEOUT_S, TimeUnit.SECONDS).map { listOf(it) })
 
-    /** Tells YouTube "Not interested" (signed-in feeds only). Fire and forget: the result is ignored. */
-    fun notInterested(feedbackToken: String) {
-        try { items.markAsNotInterestedObserve(feedbackToken).subscribeOn(Schedulers.io()).subscribe({ }, { }) } catch (_: Throwable) { }
+    // ---- Feedback and playlists (signed in only) ----
+
+    enum class Feedback { NOT_INTERESTED, NOT_THIS_CHANNEL }
+
+    /** Whether YouTube takes [kind] for this card. The tokens come with the card, or are looked up through its endpoint. */
+    fun canSend(kind: Feedback, item: MediaItem): Boolean =
+        !item.cardToken(kind).isNullOrEmpty() || item.feedbackEndpoint != null
+
+    /** Tells YouTube not to recommend this video, or its channel. */
+    fun sendFeedback(kind: Feedback, item: MediaItem): Completable = action {
+        val token = item.cardToken(kind)?.takeIf { it.isNotEmpty() }
+            // The panel lists exactly these two choices; anything else isn't the menu we know (same check as SmartTube).
+            ?: item.feedbackEndpoint?.let { items.getFeedbackTokens(it) }?.takeIf { it.size == 2 }?.get(kind.ordinal)
+            ?: throw IllegalStateException("no feedback token")
+        items.markAsNotInterested(token)
     }
+
+    private fun MediaItem.cardToken(kind: Feedback): String? = if (kind == Feedback.NOT_INTERESTED) feedbackToken else feedbackToken2
+
+    /** @param from,to MediaItemMetadata.LIKE_STATUS_* */
+    fun setLikeStatus(videoId: String, from: Int, to: Int): Completable = action {
+        val v = YouTubeMediaItem().apply { setVideoId(videoId) }
+        when {
+            to == MediaItemMetadata.LIKE_STATUS_LIKE -> items.setLike(v)
+            to == MediaItemMetadata.LIKE_STATUS_DISLIKE -> items.setDislike(v)
+            from == MediaItemMetadata.LIKE_STATUS_DISLIKE -> items.removeDislike(v)
+            else -> items.removeLike(v)
+        }
+    }
+
+    fun playlists(): Observable<List<MediaGroup>> = single(content.playlistsObserve)
+
+    /** The user's playlists, with the ones that hold [videoId] marked as selected. */
+    fun playlistsFor(videoId: String): Observable<List<PlaylistInfo>> =
+        ui(items.getPlaylistsInfoObserve(videoId).timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
+    /** Adds the video to the playlists [add] and takes it out of [remove]. */
+    fun updatePlaylists(videoId: String, add: List<String>, remove: List<String>): Completable =
+        Completable.concat(add.map { items.addToPlaylistObserve(it, videoId).ignoreElements() } +
+            remove.map { items.removeFromPlaylistObserve(it, videoId).ignoreElements() })
+            .subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+
+    fun createPlaylist(name: String, videoId: String): Completable =
+        items.createPlaylistObserve(name, videoId).ignoreElements().subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+
+    /** The items of a playlist page [first] and the pages after it, until there are [max]. */
+    fun allItems(first: MediaGroup, max: Int): Observable<List<MediaItem>> = ui(Observable.fromCallable {
+        val all = ArrayList(first.mediaItems.orEmpty())
+        var page = first
+        while (all.size < max && page.nextPageKey != null) {
+            // A page that fails ends the list: play what there is.
+            page = try { content.continueGroup(page) } catch (_: Exception) { null } ?: break
+            if (page.mediaItems.isNullOrEmpty()) break
+            all.addAll(page.mediaItems.orEmpty())
+        }
+        all.take(max)
+    })
+
+    private fun action(f: () -> Unit): Completable =
+        Completable.fromAction(f).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
 
     fun switchNextClient() = manager.switchNextClient()
     fun invalidateFormatCache() = manager.invalidateFormatCache()

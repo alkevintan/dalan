@@ -209,6 +209,7 @@ object Sheets {
             labels.forEachIndexed { i, label ->
                 val b = MaterialCheckBox(c)
                 choiceRow(b, label)
+                b.isChecked = checked[i]
                 b.setOnCheckedChangeListener { _, on -> checked[i] = on }
                 addView(b, LinearLayout.LayoutParams(MATCH, WRAP))
             }

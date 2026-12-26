@@ -13,6 +13,8 @@ import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.FilterRule
 import com.aktivesolutions.dalan.data.Filters
+import com.aktivesolutions.dalan.data.PlayQueue
+import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.data.Scope
 import com.aktivesolutions.dalan.data.Settings
 import com.aktivesolutions.dalan.player.PlaybackService
@@ -20,9 +22,14 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.tabs.TabLayout
+import com.liskovsoft.mediaserviceinterfaces.data.CommentGroup
+import com.liskovsoft.mediaserviceinterfaces.data.CommentItem
+import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
+import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo
+import io.reactivex.subjects.PublishSubject
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import io.reactivex.plugins.RxJavaPlugins
 import io.reactivex.schedulers.TestScheduler
@@ -39,6 +46,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
@@ -80,17 +88,33 @@ class ScreensTest {
     }
 
     @After fun tearDown() {
+        closeAll()
         RxJavaPlugins.reset()
         Filters.rules.forEach { Filters.delete(it.id) }
+        PlayQueue.clear()
+        Repo.signedInForTest = null
     }
 
     private fun size(q: String, dark: Boolean) {
+        closeAll()
         RuntimeEnvironment.setQualifiers(q)
         Settings.get(RuntimeEnvironment.getApplication()).prefs.edit().putString("theme", if (dark) "dark" else "light").commit()
     }
 
+    private val running = ArrayList<ActivityController<*>>()
+
+    private fun <A : Activity> build(cls: Class<A>, intent: Intent? = null): ActivityController<A> =
+        Robolectric.buildActivity(cls, intent).also { running.add(it) }
+
+    /** Takes the screens down as Android would: left running, they stay registered with app-wide listeners and fill the memory. */
+    private fun closeAll() {
+        running.asReversed().forEach { it.pause().stop().destroy() }
+        running.clear()
+        idle()
+    }
+
     private inline fun <reified A : Activity> start(intent: Intent? = null): A =
-        Robolectric.buildActivity(A::class.java, intent).setup().get().also { idle() }
+        build(A::class.java, intent).setup().get().also { idle() }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -135,6 +159,7 @@ class ScreensTest {
 
     private fun metadata(): MediaItemMetadata = fake(mapOf("getTitle" to "Harbor Lights (live session)", "getAuthor" to "The Tin Orchards", "getChannelId" to "UCtin", "getViewCount" to "312K views",
         "getPublishedDate" to "1 month ago", "getDescription" to "Recorded in one take on the last evening of the summer season, with the harbor bell left in. ".repeat(4),
+        "getCommentsKey" to "comments", "getLikeCount" to "19K",
         "getSuggestions" to listOf(group(null, (0..9).map { video(it) }))))
 
     @Test fun main() {
@@ -165,7 +190,7 @@ class ScreensTest {
     /** Home is only offered when it exists; then the topics fold into one destination with tabs. */
     @Test fun topicsFoldWhenHomeExists() {
         size(phone, true)
-        val c = Robolectric.buildActivity(MainActivity::class.java).create(android.os.Bundle().apply { putString("tab", "HOME"); putString("topic", "NEWS") })
+        val c = build(MainActivity::class.java).create(android.os.Bundle().apply { putString("tab", "HOME"); putString("topic", "NEWS") })
         val a = c.start().resume().visible().get(); idle()
         val nav = a.find<NavigationBarView>()!!
         assertEquals(listOf("Home", "Topics"), (0 until nav.menu.size()).map { nav.menu.getItem(it).title.toString() })
@@ -182,7 +207,7 @@ class ScreensTest {
 
     @Test fun rotationSwapsNavigation() {
         size(tablet, false)
-        val c = Robolectric.buildActivity(MainActivity::class.java).setup(); idle()
+        val c = build(MainActivity::class.java).setup(); idle()
         assertNotNull(c.get().find<NavigationRailView>())
         val cfg = android.content.res.Configuration(c.get().resources.configuration)
         cfg.screenWidthDp = 500; cfg.screenHeightDp = 900; cfg.orientation = android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -241,7 +266,7 @@ class ScreensTest {
         for ((name, q) in sizes) for (dark in listOf(false, true)) {
             size(q, dark)
             for (cat in if (q == tablet) listOf("account", "content", "playback", "filters", "updates") else listOf("")) {
-                val a = Robolectric.buildActivity(SettingsActivity::class.java).create(android.os.Bundle().apply { putString("category", cat) }).start().resume().visible().get(); idle()
+                val a = build(SettingsActivity::class.java).create(android.os.Bundle().apply { putString("category", cat) }).start().resume().visible().get(); idle()
                 shot("settings-$cat-$name-$dark", a)
             }
         }
@@ -313,7 +338,7 @@ class ScreensTest {
             if (full && !q.contains("land")) continue
             size(q, dark)
             val b = android.os.Bundle().apply { putBoolean("fullscreen", full) }
-            val a = Robolectric.buildActivity(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(b).start().resume().visible().get(); idle()
+            val a = build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(b).start().resume().visible().get(); idle()
             val seek = a.find<SeekSlider>()!!
             seek.setTimes(0, 0, 0)
             assertFalse(seek.isEnabled)
@@ -326,6 +351,135 @@ class ScreensTest {
             shot("player-short-$name-$dark-$full", a)
             assertEquals(60_000f, seek.valueTo)
         }
+    }
+
+    private fun comment(i: Int, replies: Int = 0): CommentItem = fake(mapOf("getId" to "c$i", "getMessage" to "${titles[i % titles.size]}. ".repeat(1 + i % 4 * 5), "getAuthorName" to "@listener$i",
+        "getPublishedDate" to "$i days ago", "getLikeCount" to "${i}K", "getReplyCount" to if (replies > 0) "$replies replies" else null, "getNestedCommentsKey" to "replies$i", "isEmpty" to (replies == 0)))
+
+    private fun page(next: String?, vararg c: CommentItem?): CommentGroup = fake(mapOf("getComments" to c.toList(), "getNextCommentsKey" to next))
+
+    private fun View.texts(): List<String> = if (visibility != View.VISIBLE) emptyList() else when (this) {
+        is android.widget.TextView -> listOf(text.toString())
+        is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).texts() }
+        else -> emptyList()
+    }
+
+    private fun Activity.withText(t: String): View = ArrayList<View>().also { window.decorView.findViewsWithText(it, t, View.FIND_VIEWS_WITH_TEXT) }.first { it.isShown }
+
+    @Test fun commentsAndReplies() {
+        for ((name, q) in mapOf("phone" to phone, "tablet" to tablet)) for (dark in listOf(false, true)) {
+            size(q, dark)
+            val b = android.os.Bundle().apply { putBoolean("fullscreen", false) }
+            val a = build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(b).start().resume().visible().get(); idle()
+            a.onMetadata(metadata()); idle()
+            assertTrue("Comments" in a.window.decorView.texts())
+            assertFalse("signed out: nothing to rate or save", "Save" in a.window.decorView.texts())
+            // Each key answers when the test says so, like the network would.
+            val answers = HashMap<String, PublishSubject<CommentGroup>>()
+            a.showComments(CommentsAdapter(a, "comments", { k -> answers.getOrPut(k) { PublishSubject.create() } }) {}); idle()
+            answers["comments"]!!.onNext(page("page2", comment(1, replies = 3), comment(2), comment(3))); idle()
+            shot("comments-$name-$dark", a)
+            a.withText("3 replies").performClick(); idle()
+            // The first entry of a page of replies is empty.
+            answers["replies1"]!!.onNext(page("moreReplies", fake(mapOf("isEmpty" to true)), comment(4), comment(8))); idle()
+            shot("comments-replies-$name-$dark", a)
+            val shown = a.window.decorView.texts()
+            assertTrue(shown.toString(), shown.containsAll(listOf("Hide replies", "Show more replies", "@listener4 · 4 days ago")))
+            a.withText("Hide replies").performClick(); idle()
+            assertFalse("Show more replies" in a.window.decorView.texts())
+            @Suppress("DEPRECATION") a.onBackPressed(); idle()
+            assertFalse("Back closes the comments first", a.isFinishing)
+            assertTrue("Harbor Lights (live session)" in a.window.decorView.texts())
+            a.finish()
+        }
+    }
+
+    @Test fun commentsStopAndRetry() {
+        size(phone, false)
+        val a = start<PlayerActivity>(Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk"))
+        val asked = ArrayList<String>()
+        var answer: PublishSubject<CommentGroup> = PublishSubject.create()
+        a.showComments(CommentsAdapter(a, "k", { asked.add(it); answer = PublishSubject.create(); answer }) {}); idle()
+        answer.onError(java.io.IOException()); idle()
+        a.withText("Retry").performClick(); idle()
+        assertEquals(listOf("k", "k"), asked)
+        answer.onNext(page("again")); idle() // an empty page that points on would load for ever
+        assertEquals(2, asked.size)
+        assertTrue("No comments." in a.window.decorView.texts())
+    }
+
+    @Test fun queue() {
+        for ((name, q) in sizes) for (dark in listOf(false, true)) {
+            size(q, dark)
+            PlayQueue.clear()
+            val empty = start<QueueActivity>()
+            shot("queue-empty-$name-$dark", empty)
+            empty.finish()
+            assertEquals("channels can't be queued", 5, PlayQueue.add((0..4).map { video(it) } + channel(), next = false))
+            val a = start<QueueActivity>()
+            shot("queue-$name-$dark", a)
+            val list = a.find<androidx.recyclerview.widget.RecyclerView>()!!
+            fun button(row: Int, desc: Int) = ArrayList<View>().also { list.getChildAt(row).findViewsWithText(it, a.getString(desc), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.single()
+            button(1, R.string.queue_move_up).performClick(); idle()
+            assertEquals(listOf("video000001", "video000000", "video000002"), PlayQueue.items.take(3).map { it.id })
+            button(0, R.string.queue_remove).performClick(); idle()
+            assertEquals("video000000", PlayQueue.first!!.id)
+            assertEquals(4, list.adapter!!.itemCount)
+            list.getChildAt(0).performClick()
+            assertEquals("video000000", shadowOf(a).nextStartedActivity.getStringExtra(PlayerActivity.EXTRA_VIDEO_ID))
+        }
+    }
+
+    /** With nothing playing, the bar at the bottom offers the queue. */
+    @Test fun queueWithoutAPlayer() {
+        size(phone, false)
+        val a = start<MainActivity>()
+        val mini = MainActivity::class.java.getDeclaredField("mini").apply { isAccessible = true }.get(a) as MiniPlayer
+        assertEquals(View.GONE, mini.view.visibility)
+        PlayQueue.add(listOf(video(1), video(2)), next = false); idle()
+        assertEquals(View.VISIBLE, mini.view.visibility)
+        assertTrue(mini.view.texts().containsAll(listOf("Queue", "2 videos")))
+        shot("queue-mini", a)
+        PlayQueue.clear(); idle()
+        assertEquals(View.GONE, mini.view.visibility)
+    }
+
+    @Test fun signedIn() {
+        Repo.signedInForTest = true
+        for ((name, q) in sizes) for (dark in listOf(false, true)) {
+            size(q, dark)
+            val m = start<MainActivity>()
+            val menu = m.find<NavigationBarView>()!!.menu
+            assertEquals(listOf("Home", if (q == phone) "Subs" else "Subscriptions", "History", "Playlists", "Topics"), (0 until menu.size()).map { menu.getItem(it).title.toString() })
+            shot("signedin-main-$name-$dark", m)
+            fun last(n: String): List<String> { idle(); val d = ShadowDialog.getLatestDialog(); shot("$n-$name-$dark", d.window!!.decorView); d.dismiss(); return d.window!!.decorView.texts() }
+            val endpoint: FeedbackEndpoint = fake(emptyMap())
+            val card: MediaItem = fake(mapOf("getType" to MediaItem.TYPE_VIDEO, "getVideoId" to "abcdefghijk", "getTitle" to titles[0], "getFeedbackEndpoint" to endpoint, "getFeedbackToken" to null))
+            FilterUi.showItemMenu(m, card, {}, {})
+            assertTrue(last("signedin-menu").containsAll(listOf("Play next", "Add to queue", "Save to playlist…", "Not interested", "Don't recommend this channel")))
+            FilterUi.showItemMenu(m, card, {}, {}, filtersApply = false)
+            assertFalse("History takes the card's own token only", "Remove from history" in last("signedin-menu-history"))
+            PlaylistUi.choose(m, "abcdefghijk", listOf("Watch later", "Funk", "Piano").mapIndexed { i, t -> fake<PlaylistInfo>(mapOf("getTitle" to t, "getPlaylistId" to "PL$i", "isSelected" to (i == 1))) })
+            idle()
+            val boxes = ArrayList<View>().also { ShadowDialog.getLatestDialog().window!!.decorView.findViewsWithText(it, "n", View.FIND_VIEWS_WITH_TEXT) }.filterIsInstance<android.widget.CheckBox>()
+            assertEquals("starts with what the video is in", listOf("Funk" to true, "Piano" to false), boxes.map { it.text.toString() to it.isChecked })
+            assertTrue("New playlist" in last("playlists-save"))
+
+            PlayQueue.add((0..2).map { video(it) }, next = false)
+            val p = build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(android.os.Bundle().apply { putBoolean("fullscreen", false) }).start().resume().visible().get(); idle()
+            p.onMetadata(metadata()); idle()
+            shot("signedin-player-$name-$dark", p)
+            assertTrue(p.window.decorView.texts().containsAll(listOf("19K", "Save", "Comments", "Queue · 3 videos")))
+            p.finish(); m.finish()
+        }
+    }
+
+    /** A user's playlist opens its page even when it comes with a first video. */
+    @Test fun ownPlaylistOpensItsPage() {
+        size(phone, false)
+        val a = start<MainActivity>()
+        Nav.open(a, fake(mapOf("getType" to MediaItem.TYPE_PLAYLIST, "getTitle" to "Funk", "getVideoId" to "j440-D5JhjI", "getPlaylistId" to "PL718D16542AE44430", "getChannelId" to "VLPL718D16542AE44430")))
+        assertEquals(ChannelActivity::class.java.name, shadowOf(a).nextStartedActivity.component!!.className)
     }
 
     /** The oldest Android that Robolectric can run: the app supports 5.0, where library themes and drawables break first. (No pictures: that
@@ -341,6 +495,8 @@ class ScreensTest {
             start<SettingsActivity>()
             start<FiltersActivity>()
             start<SignInActivity>()
+            PlayQueue.add(listOf(video(1), video(2)), next = false)
+            start<QueueActivity>()
             val p = start<PlayerActivity>(Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk"))
             p.find<SeekSlider>()!!.setTimes(10_000, 20_000, 60_000)
             p.onMetadata(metadata()); idle()

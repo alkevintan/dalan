@@ -35,6 +35,8 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.slider.Slider
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Filters
+import com.aktivesolutions.dalan.data.PlayQueue
+import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.player.PlaybackController
 import com.aktivesolutions.dalan.player.PlaybackService
 import com.aktivesolutions.dalan.util.VideoUrlParser
@@ -81,12 +83,15 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private lateinit var ccBtn: MaterialButton
     private lateinit var speedBtn: Button
     private lateinit var fullscreenBtn: MaterialButton
+    private lateinit var nextBtn: MaterialButton
     private lateinit var infoList: RecyclerView
     private lateinit var relatedList: RecyclerView
     private var split = false
     private val infoAdapter = PanelAdapter(relatedOnly = false)
     private val relatedAdapter = PanelAdapter(relatedOnly = true)
     private val panel = Panel()
+    /** Takes the place of the info in [infoList] while the comments are open. */
+    private var comments: CommentsAdapter? = null
 
     private var fullscreen = true
     /** Landscape was forced by the fullscreen button from portrait (lock kept until the device is physically landscape). */
@@ -230,13 +235,18 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         controller?.setVideoEnabled(true)
         handler.post(ticker)
         Filters.addListener(filtersChanged)
+        PlayQueue.addListener(queueChanged)
+        queueChanged()
     }
 
     // A background change (AI slop list loaded, a related channel turned out to be listed): re-filter now.
     private val filtersChanged: () -> Unit = { filtersSeen = Filters.version; panel.refilter() }
 
+    private val queueChanged: () -> Unit = { infoAdapter.notifyItemChanged(0); updateNextButton() }
+
     override fun onStop() {
         Filters.removeListener(filtersChanged)
+        PlayQueue.removeListener(queueChanged)
         started = false
         visibleCount--
         handler.removeCallbacks(ticker)
@@ -251,6 +261,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     override fun onDestroy() {
         orientationListener.disable()
+        comments?.dispose()
         handler.removeCallbacksAndMessages(null)
         controller?.let { if (it.listener === this) it.listener = null }
         service?.player?.removeListener(playerListener)
@@ -270,7 +281,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         setTheme(Themes.themeRes(Themes.isDark(this), true))
         infoList.setBackgroundColor(themeColor(R.attr.dalanBg))
         relatedList.setBackgroundColor(themeColor(MR.attr.colorSurfaceContainerLow))
-        infoList.adapter = infoAdapter // a new adapter attach recycles the holders, so they are rebuilt with the new colours
+        infoList.adapter = comments ?: infoAdapter // a new adapter attach recycles the holders, so they are rebuilt with the new colours
         relatedList.adapter = relatedAdapter
         infoList.recycledViewPool.clear(); relatedList.recycledViewPool.clear()
         return true
@@ -341,6 +352,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             setOnClickListener { togglePlay(); scheduleHide() }
         }
         val fwd10 = control(R.drawable.ic_forward_10, R.string.cd_forward_10) { seekBy(10_000) }
+        nextBtn = control(R.drawable.ic_skip_next, R.string.play_next_now) { controller?.playNext() }
+        nextBtn.visibility = View.GONE
         qualityBtn = label("") { showQualityDialog() }
         qualityBtn.contentDescription = getString(R.string.cd_quality)
         ccBtn = control(R.drawable.ic_cc_off, R.string.cd_captions) { showCaptionDialog() }
@@ -355,6 +368,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         buttons.addView(back10, LinearLayout.LayoutParams(box, dp(this, 48)))
         buttons.addView(playPause, LinearLayout.LayoutParams(big, big).apply { leftMargin = gap; rightMargin = gap })
         buttons.addView(fwd10, LinearLayout.LayoutParams(box, dp(this, 48)))
+        // No room for it in portrait on a phone; the queue row below the video has one.
+        if (!compact) buttons.addView(nextBtn, LinearLayout.LayoutParams(box, dp(this, 48)))
         buttons.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         buttons.addView(qualityBtn, LinearLayout.LayoutParams(-2, dp(this, 48)))
         buttons.addView(ccBtn, LinearLayout.LayoutParams(box, dp(this, 48)).apply { leftMargin = gap })
@@ -443,7 +458,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             (infoList.layoutManager as GridLayoutManager).apply {
                 spanCount = cols
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                    override fun getSpanSize(position: Int) = if (infoAdapter.getItemViewType(position) == TYPE_VIDEO) 1 else cols
+                    override fun getSpanSize(position: Int) = if (comments == null && infoAdapter.getItemViewType(position) == TYPE_VIDEO) 1 else cols
                 }
             }
             infoList.setPadding(edgeMargin - dp(this, 8), 0, edgeMargin - dp(this, 8), dp(this, 8))
@@ -572,7 +587,10 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         if (playing) scheduleHide() else { handler.removeCallbacks(hideControls); if (!controlsVisible) setControlsVisible(true) }
         speedBtn.text = String.format(Locale.US, "%s×", trimSpeed(controller?.speed ?: 1f))
         updateQualityLabel()
+        updateNextButton()
     }
+
+    private fun updateNextButton() { nextBtn.visibility = if (controller?.canSkip == true) View.VISIBLE else View.GONE }
 
     private fun updateQualityLabel() {
         val c = controller ?: return
@@ -649,6 +667,49 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     private fun showMetadata(m: MediaItemMetadata) {
         panel.setMetadata(m)
+        updateNextButton()
+    }
+
+    // ------------------------------------------------------------------ comments
+
+    private fun openComments(key: String) = showComments(CommentsAdapter(this, key) { closeComments() })
+
+    internal fun showComments(a: CommentsAdapter) {
+        comments?.dispose()
+        comments = a
+        infoList.adapter = a
+    }
+
+    /** False if they weren't open. */
+    private fun closeComments(): Boolean {
+        val a = comments ?: return false
+        a.dispose()
+        comments = null
+        infoList.adapter = infoAdapter
+        return true
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // In fullscreen the comments aren't on the screen: Back leaves the player as usual.
+        if (infoList.visibility == View.VISIBLE && closeComments()) return
+        super.onBackPressed()
+    }
+
+    // ------------------------------------------------------------------ rating
+
+    /** Sets the rating to [status], or takes it back when it is that already. */
+    private fun rate(status: Int) {
+        val id = controller?.videoId ?: return
+        val old = panel.likeStatus
+        val new = if (old == status) MediaItemMetadata.LIKE_STATUS_INDIFFERENT else status
+        panel.likeStatus = new
+        infoAdapter.notifyItemChanged(0)
+        Repo.setLikeStatus(id, old, new).subscribe({ }, {
+            if (!alive()) return@subscribe
+            Toast.makeText(this, R.string.like_failed, Toast.LENGTH_SHORT).show()
+            if (controller?.videoId == id && panel.likeStatus == new) { panel.likeStatus = old; infoAdapter.notifyItemChanged(0) }
+        })
     }
 
     override fun onError(message: String, retryable: Boolean) {
@@ -684,6 +745,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             private set
         private val dismissed = ArrayList<MediaItem>()
         var descExpanded = false
+        /** MediaItemMetadata.LIKE_STATUS_*: what YouTube said, then what the user picks. */
+        var likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
 
         val title get() = meta?.title ?: controller?.formatInfo?.title ?: hint?.title ?: ""
         val author get() = meta?.author ?: controller?.formatInfo?.author ?: hint?.author ?: ""
@@ -696,6 +759,9 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
         fun reset(videoId: String) {
             if (hint?.videoId != videoId) hint = rawRelated.firstOrNull { it.videoId == videoId }?.let { Hint(videoId, it.title, it.author) }
+                ?: PlayQueue.find(videoId)?.let { Hint(videoId, it.title, it.author) }
+            closeComments()
+            likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
             meta = null; rawRelated = emptyList(); related = emptyList(); dismissed.clear(); descExpanded = false
             changed()
         }
@@ -705,6 +771,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
         fun setMetadata(m: MediaItemMetadata) {
             meta = m
+            likeStatus = m.likeStatus
             rawRelated = m.suggestions.orEmpty().flatMap { it.mediaItems.orEmpty() }.filter { !it.videoId.isNullOrEmpty() }
             refilter()
         }
@@ -786,6 +853,31 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             h.more.text = getString(if (panel.descExpanded) R.string.show_less else R.string.show_more)
             h.more.visibility = if (desc.length > 120 || desc.count { it == '\n' } >= 3) View.VISIBLE else View.GONE
             h.more.setOnClickListener { panel.descExpanded = !panel.descExpanded; notifyItemChanged(0) }
+            bindActions(h, m)
+        }
+
+        private fun bindActions(h: HeaderHolder, m: MediaItemMetadata?) {
+            h.actions.visibility = if (m != null && Repo.isSignedIn()) View.VISIBLE else View.GONE
+            val liked = panel.likeStatus == MediaItemMetadata.LIKE_STATUS_LIKE
+            val disliked = panel.likeStatus == MediaItemMetadata.LIKE_STATUS_DISLIKE
+            h.like.text = m?.likeCount?.takeIf { it.isNotBlank() } ?: getString(R.string.like)
+            h.like.contentDescription = getString(R.string.like)
+            h.like.setIconResource(if (liked) R.drawable.ic_thumb_up_on else R.drawable.ic_thumb_up)
+            h.like.isSelected = liked // read out by screen readers
+            h.dislike.setIconResource(if (disliked) R.drawable.ic_thumb_down_on else R.drawable.ic_thumb_down)
+            h.dislike.isSelected = disliked
+            h.like.setOnClickListener { rate(MediaItemMetadata.LIKE_STATUS_LIKE) }
+            h.dislike.setOnClickListener { rate(MediaItemMetadata.LIKE_STATUS_DISLIKE) }
+            h.save.setOnClickListener { controller?.videoId?.let { PlaylistUi.save(this@PlayerActivity, it) } }
+
+            val key = m?.commentsKey
+            h.comments.visibility = if (key.isNullOrEmpty()) View.GONE else View.VISIBLE
+            h.comments.setOnClickListener { key?.let { openComments(it) } }
+
+            val next = PlayQueue.first
+            h.queue.visibility = if (next == null) View.GONE else View.VISIBLE
+            h.queueTitle.text = getString(R.string.queue) + " · " + resources.getQuantityString(R.plurals.queue_videos, PlayQueue.size, PlayQueue.size)
+            h.queueNext.text = getString(R.string.queue_next_title, next?.title.orEmpty())
         }
 
         private fun buildHeader(): HeaderViews {
@@ -810,16 +902,51 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             box.addView(channel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c, 8); bottomMargin = dp(c, 8) })
             box.addView(desc)
             box.addView(more, LinearLayout.LayoutParams(-2, dp(c, 48)))
-            return HeaderViews(box, title, stats, channel, avatarBox, name, chevron, desc, more)
+            val actions = row(c)
+            val gap = { LinearLayout.LayoutParams(WRAP, dp(c, 48)).apply { rightMargin = dp(c, 8) } }
+            val like = tonalButton(c, "", R.drawable.ic_thumb_up) {} as MaterialButton
+            val dislike = iconButton(c, R.drawable.ic_thumb_down, R.string.dislike) {} as MaterialButton
+            val save = tonalButton(c, getString(R.string.save), R.drawable.ic_playlist_add) {}
+            actions.addView(like, gap()); actions.addView(dislike, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)).apply { rightMargin = dp(c, 8) }); actions.addView(save, gap())
+            box.addView(actions, 3, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(c, 8) }) // above the description
+
+            val comments = panelRow(R.drawable.ic_comment)
+            comments.addView(text(c, 16f, medium = true).apply { setText(R.string.comments) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(c, 16) })
+            comments.addView(ImageView(c).apply { setImageDrawable(glyph(R.drawable.ic_chevron_right, secondary)) }, LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)).apply { rightMargin = dp(c, 12) })
+            box.addView(comments, LinearLayout.LayoutParams(-1, -2))
+
+            val queue = panelRow(R.drawable.ic_queue)
+            val queueTexts = column(c)
+            val queueTitle = text(c, 16f, medium = true).apply { oneLine() }
+            val queueNext = text(c, 14f, secondary).apply { oneLine() }
+            queueTexts.addView(queueTitle); queueTexts.addView(queueNext)
+            queue.addView(queueTexts, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(c, 16) })
+            queue.addView(iconButton(c, R.drawable.ic_skip_next, R.string.play_next_now) { controller?.playNext() }, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
+            queue.setOnClickListener { startActivity(Intent(c, QueueActivity::class.java)) }
+            box.addView(queue, LinearLayout.LayoutParams(-1, -2))
+            return HeaderViews(box, title, stats, channel, avatarBox, name, chevron, desc, more, actions, like, dislike, save, comments, queue, queueTitle, queueNext)
         }
     }
 
+    /** A tappable row of the info header, starting with [icon]. */
+    private fun panelRow(icon: Int) = row(this).apply {
+        minimumHeight = dp(context, 56)
+        setBackgroundResource(selectableRes())
+        isFocusable = true
+        actAsButton()
+        addView(ImageView(context).apply { setImageDrawable(glyph(icon, themeColor(R.attr.dalanTextSecondary))) }, LinearLayout.LayoutParams(dp(context, 24), dp(context, 24)))
+    }
+
     private class HeaderViews(val root: View, val title: TextView, val stats: TextView, val channel: View, val avatarBox: FrameLayout,
-                              val name: TextView, val chevron: View, val desc: TextView, val more: Button)
+                              val name: TextView, val chevron: View, val desc: TextView, val more: Button,
+                              val actions: View, val like: MaterialButton, val dislike: MaterialButton, val save: View, val comments: View,
+                              val queue: View, val queueTitle: TextView, val queueNext: TextView)
 
     private class HeaderHolder(v: HeaderViews) : RecyclerView.ViewHolder(v.root) {
         val title = v.title; val stats = v.stats; val channel = v.channel; val avatarBox = v.avatarBox
         val name = v.name; val chevron = v.chevron; val desc = v.desc; val more = v.more
+        val actions = v.actions; val like = v.like; val dislike = v.dislike; val save = v.save; val comments = v.comments
+        val queue = v.queue; val queueTitle = v.queueTitle; val queueNext = v.queueNext
         var face: String? = null
     }
 
