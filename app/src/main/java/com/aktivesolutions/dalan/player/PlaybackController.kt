@@ -78,6 +78,10 @@ class PlaybackController(
     var chosenCaption: MediaSubtitle? = null
         private set
 
+    private val mix = MixQueue()
+    /** Playlist id of the mix being played, or null. */
+    val mixId: String? get() = mix.id
+
     private var formatAction: Disposable? = null
     private var metaAction: Disposable? = null
     private var sessionMaxHeight: Int? = null // lowered after renderer/OOM errors
@@ -158,10 +162,17 @@ class PlaybackController(
 
     // ---------------------------------------------------------------- opening
 
-    /** Opens [id]. If it's already the current video this does nothing, unless [force]. */
-    fun open(id: String, startSeconds: Int = 0, force: Boolean = false) {
-        if (!force && id == videoId && player.playbackState != Player.STATE_IDLE) return
+    /**
+     * Opens [id], as part of the mix [mixId] if given. If it's already the current video it plays on, unless [force]
+     * (a new mix is still taken over, for what comes next).
+     */
+    fun open(id: String, startSeconds: Int = 0, force: Boolean = false, mixId: String? = null) {
+        if (!force && id == videoId && player.playbackState != Player.STATE_IDLE) {
+            if (mixId != null && mixId != mix.id) { mix.onOpened(id, mixId); loadMetadata(id) }
+            return
+        }
         savePosition()
+        mix.onOpened(id, mixId)
         if (id != videoId) captionsFailed = false
         videoId = id
         metadata = null
@@ -176,8 +187,12 @@ class PlaybackController(
         listener?.onErrorCleared()
         val startMs = if (startSeconds > 0) startSeconds * 1000L else resume.resumeFor(id)
         load(id, startMs)
+        loadMetadata(id)
+    }
+
+    private fun loadMetadata(id: String) {
         metaAction?.dispose()
-        metaAction = Repo.metadata(id).subscribe({ m ->
+        metaAction = Repo.metadata(id, mix.id).subscribe({ m ->
             if (id == videoId) {
                 metadata = m
                 // AI slop filter: learn the related channels' handles in the background, before autoplay picks one.
@@ -409,7 +424,7 @@ class PlaybackController(
         resume.save(id, 0, 0) // finished: forget the position
         if (!settings.autoplayNext) return
         val next = nextVideoId() ?: return
-        open(next)
+        open(next, mixId = mix.id)
     }
 
     /** Videos the user dismissed ("Not interested"): autoplay never picks them this session. */
@@ -421,6 +436,7 @@ class PlaybackController(
         val m = metadata ?: return null
         val suggestions = m.suggestions?.asSequence()?.flatMap { it.mediaItems?.asSequence() ?: emptySequence() }
             ?.filter { !it.videoId.isNullOrEmpty() }?.toList() ?: emptyList()
+        mix.next(suggestions) { it.videoId in skipped || Filters.isHidden(it) }?.let { return it }
         // Autoplay never lands on a video the content filters hide. m.nextVideo carries no author / channel id, so
         // also test the suggestion entry for the same video, which does.
         val next = m.nextVideo

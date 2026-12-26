@@ -338,13 +338,14 @@ internal fun ItemWrapper.getType(): Int {
             else -> MediaItem.TYPE_UNDEFINED
         }
     // DALAN: TV search returns results as lockupViewModel with a contentType. Channel/playlist need a
-    // browseEndpoint id to open; a playlist lockup that taps into a watchEndpoint (mix) keeps playing its video.
+    // browseEndpoint id to open. A playlist lockup that taps into a watchEndpoint is a mix: a playlist with a videoId, like mix tiles.
     val lockup = getLockupItem()
     if (lockup != null) {
         val hasBrowseId = lockup.getChannelId() != null
         return when {
             lockup.getContentType() == LOCKUP_CONTENT_TYPE_CHANNEL && hasBrowseId -> MediaItem.TYPE_CHANNEL
             Helpers.equalsAny(lockup.getContentType(), LOCKUP_CONTENT_TYPE_PLAYLIST, LOCKUP_CONTENT_TYPE_ALBUM, LOCKUP_CONTENT_TYPE_PODCAST) && hasBrowseId -> MediaItem.TYPE_PLAYLIST
+            lockup.getContentType() == LOCKUP_CONTENT_TYPE_PLAYLIST && lockup.getVideoId() != null -> MediaItem.TYPE_PLAYLIST
             lockup.getVideoId() != null -> MediaItem.TYPE_VIDEO
             else -> MediaItem.TYPE_UNDEFINED
         }

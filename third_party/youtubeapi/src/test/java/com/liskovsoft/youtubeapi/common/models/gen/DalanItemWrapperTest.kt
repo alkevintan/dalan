@@ -57,6 +57,19 @@ class DalanItemWrapperTest {
         assertEquals(MediaItem.TYPE_PLAYLIST, pl.getType())
     }
 
+    /** A mix opens a watchEndpoint: the app plays it (videoId + playlistId) instead of browsing it. */
+    @Test fun mixIsPlaylistWithVideo() {
+        val lockup = parse("""{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST","contentId":"RDj440-D5JhjI",
+          "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"watchEndpoint":{"videoId":"j440-D5JhjI","playlistId":"RDj440-D5JhjI"}}}}}}}""")
+        val tile = parse("""{"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST",
+          "onSelectCommand":{"watchEndpoint":{"videoId":"j440-D5JhjI","playlistId":"RDj440-D5JhjI"}}}}""")
+        for (w in listOf(lockup, tile)) {
+            assertEquals(MediaItem.TYPE_PLAYLIST, w.getType())
+            assertEquals("j440-D5JhjI", w.getVideoId())
+            assertEquals("RDj440-D5JhjI", w.getPlaylistId())
+        }
+    }
+
     @Test fun adSlotIsDropped() {
         val ad = parse("""{"adSlotRenderer":{"adSlotMetadata":{"slotType":"SLOT_TYPE_IN_FEED"},"fulfillmentContent":{}}}""")
         assertTrue(ad.isAd())

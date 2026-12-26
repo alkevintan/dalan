@@ -7,7 +7,7 @@ It resolves streams with SmartTube's [MediaServiceCore](https://github.com/yulis
 and plays them through SmartTube's ExoPlayer fork, which handles DASH, HLS and YouTube's SABR protocol.
 No Google account or Google Play Services is needed (signing in is optional).
 
-- Package `com.aktivesolutions.dalan`, version 0.4.0
+- Package `com.aktivesolutions.dalan`, version 0.4.1
 - minSdk 21 (Android 5.0), targetSdk 25
 - Native code: `armeabi-v7a`. This runs on 32-bit ARM devices and on 64-bit ARM devices that can run
   32-bit apps, which is most of them before about 2023. It won't run on 64-bit-only devices or on x86.
@@ -155,7 +155,7 @@ https://registry.aktivesolutions.com/repo?fingerprint=90A043263B2788E17BD12B9DAA
 ```
 Or sideload the APK from [GitHub Releases](https://github.com/alkevintan/dalan/releases), for example:
 ```
-adb install -r dalan-0.4.0.apk
+adb install -r dalan-0.4.1.apk
 ```
 Or copy it to the device (LocalSend, USB, a download) and open it with "Install unknown apps" allowed.
 

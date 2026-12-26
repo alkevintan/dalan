@@ -208,6 +208,23 @@ class ScreensTest {
         }
     }
 
+    /** Mixes can't be browsed: they open in the player. Playlists with a page still open that page. */
+    @Test fun mixOpensInPlayer() {
+        size(phone, false)
+        val a = start<MainActivity>()
+        fun open(vararg v: Pair<String, Any?>): Intent {
+            Nav.open(a, fake(mapOf("getType" to MediaItem.TYPE_PLAYLIST, "getTitle" to "Mix", *v)))
+            return shadowOf(a).nextStartedActivity
+        }
+        for (i in listOf(open("getVideoId" to "j440-D5JhjI", "getPlaylistId" to "RDj440-D5JhjI", "getChannelId" to "UCx"), open("getPlaylistId" to "RDj440-D5JhjI"))) {
+            assertEquals(PlayerActivity::class.java.name, i.component!!.className)
+            assertEquals("j440-D5JhjI", i.getStringExtra(PlayerActivity.EXTRA_VIDEO_ID))
+            assertEquals("RDj440-D5JhjI", i.getStringExtra(PlayerActivity.EXTRA_MIX_ID))
+        }
+        val page = open("getChannelId" to "VLPL718D16542AE44430", "getPlaylistId" to "PL718D16542AE44430")
+        assertEquals(ChannelActivity::class.java.name, page.component!!.className)
+    }
+
     @Test fun channel_signIn() {
         for ((name, q) in sizes) for (dark in listOf(false, true)) {
             size(q, dark)

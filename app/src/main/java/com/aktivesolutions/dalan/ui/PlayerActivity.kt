@@ -200,7 +200,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             startService(Intent(this, PlaybackService::class.java))
             hint = Hint(parsed.videoId, intent.getStringExtra(EXTRA_TITLE), intent.getStringExtra(EXTRA_AUTHOR))
             if (parsed.videoId != c.videoId) panel.reset(parsed.videoId)
-            c.open(parsed.videoId, parsed.startSeconds)
+            c.open(parsed.videoId, parsed.startSeconds, mixId = intent.getStringExtra(EXTRA_MIX_ID))
         } else if (c.videoId == null) {
             // Nothing to show (e.g. notification tapped after the service died, or a bad link).
             Toast.makeText(this, R.string.empty, Toast.LENGTH_SHORT).show()
@@ -640,7 +640,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         // Keep the activity's intent in step with what is playing (autoplay-next, related taps), so re-handling it is harmless.
         panel.reset(videoId)
         setIntent(Intent(this, PlayerActivity::class.java).putExtra(EXTRA_VIDEO_ID, videoId)
-            .putExtra(EXTRA_TITLE, hint?.title).putExtra(EXTRA_AUTHOR, hint?.author))
+            .putExtra(EXTRA_TITLE, hint?.title).putExtra(EXTRA_AUTHOR, hint?.author).putExtra(EXTRA_MIX_ID, controller?.mixId))
         statusBox.visibility = View.GONE; retryButton.visibility = View.GONE
         updatePlayState()
     }
@@ -741,7 +741,10 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             if (h !is CardHolder) return
             val item = panel.related[position - headers - 1]
             h.bind(item, dp(this@PlayerActivity, 160))
-            h.itemView.setOnClickListener { item.videoId?.let { id -> Nav.openVideo(this@PlayerActivity, id, item.title, item.author) } }
+            h.itemView.setOnClickListener {
+                val mixId = controller?.mixId?.takeIf { it == item.playlistId } // a song of the current mix keeps the mix going
+                item.videoId?.let { id -> Nav.openVideo(this@PlayerActivity, id, item.title, item.author, mixId) }
+            }
             h.itemView.setOnLongClickListener {
                 FilterUi.showItemMenu(this@PlayerActivity, item, { panel.refilter() }, { panel.dismiss(it) })
                 true
@@ -825,6 +828,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         const val EXTRA_START_SECONDS = "start_seconds"
         const val EXTRA_TITLE = "title"
         const val EXTRA_AUTHOR = "author"
+        const val EXTRA_MIX_ID = "mix_id"
         private const val TYPE_HEADER = 0
         private const val TYPE_LABEL = 1
         private const val TYPE_VIDEO = 2

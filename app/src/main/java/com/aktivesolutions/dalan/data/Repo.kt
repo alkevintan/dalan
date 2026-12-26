@@ -57,7 +57,9 @@ object Repo {
     fun continueGroup(g: MediaGroup): Observable<MediaGroup> =
         ui(content.continueGroupObserve(g).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
-    fun metadata(videoId: String): Observable<MediaItemMetadata> = ui(items.getMetadataObserve(videoId))
+    /** With a [mixId] the suggestions start with that mix's songs. */
+    fun metadata(videoId: String, mixId: String? = null): Observable<MediaItemMetadata> =
+        ui(if (mixId == null) items.getMetadataObserve(videoId) else items.getMetadataObserve(videoId, mixId, 0, null))
 
     fun formatInfo(videoId: String): Observable<MediaItemFormatInfo> = ui(items.getFormatInfoObserve(videoId))
 
