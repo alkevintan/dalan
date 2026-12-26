@@ -121,9 +121,7 @@ class MiniPlayer(private val activity: Activity) {
 
     private fun togglePlay() {
         if (idle) { PlayQueue.first?.let { Nav.openVideo(activity, it.id, it.title, it.author) }; return }
-        val p = service?.player ?: return
-        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
-        p.playWhenReady = !p.playWhenReady
+        service?.controller?.togglePlay()
     }
 
     private fun close() {

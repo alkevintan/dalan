@@ -265,8 +265,8 @@
     <string name="slop_allowed">\u201c%1$s\u201d will always be shown</string>
     <string name="pref_content">Content</string>
     <string name="pref_content_language">Content language</string>
-    <string name="pref_country">Country</string>
-    <string name="pref_country_note">YouTube picks the country for recommendations and trending from your network location. Language steers which content you see.</string>
+    <string name="pref_country">Content country</string>
+    <string name="pref_country_note">The country changes Gaming, News, Live and Sports. Search and Music mostly follow your network location, whatever you pick here.</string>
     <string name="language_auto">Automatic (system)</string>
     <string name="pref_updates_cat">Updates</string>
     <string name="pref_not_signed_in">Not signed in</string>
@@ -289,4 +289,30 @@
     <string name="update_open_page">Open release page</string>
     <string name="update_need_permission">Allow Dalan to install apps in the next screen, then come back and tap Update again.</string>
     <string name="update_install_failed">Couldn\'t start the installer.</string>
+
+    <!-- Sharing -->
+    <string name="share">Share</string>
+    <string name="share_video">Share video</string>
+    <string name="share_from">Share from %1$s</string>
+
+    <!-- Sleep timer -->
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_off">Off</string>
+    <string name="sleep_hour">1 hour</string>
+    <string name="sleep_end">End of this video</string>
+    <string name="sleep_end_short">End of video</string>
+    <string name="sleep_left_short">%1$d min</string>
+    <string name="sleep_left">%1$s, %2$d left</string>
+    <plurals name="sleep_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+
+    <!-- Channel page tabs -->
+    <string name="tab_videos">Videos</string>
+    <string name="tab_shorts">Shorts</string>
+    <string name="tab_live">Live</string>
+    <string name="tab_playlists">Playlists</string>
+    <string name="tab_releases">Releases</string>
+    <string name="tab_podcasts">Podcasts</string>
 </resources>

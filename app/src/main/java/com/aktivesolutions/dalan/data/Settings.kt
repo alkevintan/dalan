@@ -17,6 +17,9 @@ class Settings(context: Context) {
 
     /** BCP-47 language tag for content (YouTube `hl`); empty means the system language. */
     val contentLanguage: String get() = prefs.getString("content_language", "") ?: ""
+
+    /** Country for content (YouTube `gl`); empty means the system country. */
+    val contentCountry: String get() = prefs.getString("content_country", "") ?: ""
     val autoUpdateCheck: Boolean get() = prefs.getBoolean("auto_update_check", true)
 
     /** "system" (default), "light" or "dark". */

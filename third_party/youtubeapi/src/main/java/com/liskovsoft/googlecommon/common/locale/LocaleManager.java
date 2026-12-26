@@ -12,6 +12,7 @@ import java.util.TimeZone;
 public class LocaleManager {
     private static volatile LocaleManager sInstance;
     private static volatile String sLanguageOverride;
+    private static volatile String sCountryOverride; // DALAN
     private String mLang;
     private String mCountry;
     private int mOffsetFromUtcMinutes;
@@ -42,6 +43,13 @@ public class LocaleManager {
         sLanguageOverride = (tagOrNull == null || tagOrNull.isEmpty()) ? null : tagOrNull;
     }
 
+    /**
+     * DALAN: forces the content country (ISO 3166-1 alpha-2) and survives {@link #unhold()}. Empty or null means no override.
+     */
+    public static void setCountryOverride(String codeOrNull) {
+        sCountryOverride = (codeOrNull == null || codeOrNull.isEmpty()) ? null : codeOrNull;
+    }
+
     public static void unhold() {
         sInstance = null;
     }
@@ -59,7 +67,8 @@ public class LocaleManager {
     }
 
     public String getCountry() {
-        return mCountry;
+        String override = sCountryOverride; // DALAN
+        return override != null ? override : mCountry;
     }
 
     /**

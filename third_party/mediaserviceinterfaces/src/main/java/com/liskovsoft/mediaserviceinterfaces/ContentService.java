@@ -60,6 +60,10 @@ public interface ContentService {
     Observable<List<MediaGroup>> getChannelSortingOptionsObserve(String channelId);
     Observable<List<MediaGroup>> getChannelSortingOptionsObserve(MediaItem item);
     Observable<MediaGroup> getChannelSearchObserve(String channelId, String query);
+    /** DALAN: the tabs of a channel page (title: videos, shorts, streams, playlists, releases, podcasts). Empty if there are none to show. */
+    Observable<List<MediaGroup>> getChannelTabsObserve(String channelId);
+    /** DALAN: the first page of one of those tabs. */
+    Observable<MediaGroup> getChannelTabObserve(MediaGroup tab);
     Observable<List<MediaGroup>> getPlaylistRowsObserve();
     Observable<MediaGroup> getPlaylistsObserve();
     Observable<MediaGroup> getSubscribedChannelsObserve();

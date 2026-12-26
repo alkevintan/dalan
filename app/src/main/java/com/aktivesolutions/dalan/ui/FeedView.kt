@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Filters
+import com.aktivesolutions.dalan.data.PlaylistCard
 import com.aktivesolutions.dalan.data.Repo
 import com.google.android.material.loadingindicator.LoadingIndicator
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
@@ -35,9 +36,14 @@ class FeedView(context: Context) : FrameLayout(context) {
     private val retry = tonalButton(context, context.getString(R.string.retry), R.drawable.ic_refresh) { onRetry?.invoke() }
     private val errorBox = column(context)
 
-    private val cardClick: (MediaItem) -> Unit = { Nav.open(context, it) }
+    /** Every card is a playlist, whatever it says (see [PlaylistCard]). */
+    var holdsPlaylists = false
+
+    private fun target(item: MediaItem) = if (holdsPlaylists) PlaylistCard.of(item) else item
+
+    private val cardClick: (MediaItem) -> Unit = { Nav.open(context, target(it)) }
     private val cardLongClick: (MediaItem) -> Unit = { item ->
-        FilterUi.showItemMenu(context, item, { reapplyFilters() }, { dismissed.add(it); reapplyFilters() }, filterEnabled)
+        FilterUi.showItemMenu(context, target(item), { reapplyFilters() }, { dismissed.add(item); reapplyFilters() }, filterEnabled)
     }
     private val gridAdapter = CardAdapter(0, cardClick, cardLongClick)
     private val grid = GridLayoutManager(context, columns())

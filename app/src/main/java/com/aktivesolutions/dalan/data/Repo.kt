@@ -28,7 +28,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object Repo {
     private val manager: ServiceManager get() = YouTubeServiceManager.instance()
-    private val content: ContentService get() = manager.contentService
+    /** Tests only: answers instead of YouTube. */
+    @Volatile internal var contentForTest: ContentService? = null
+    private val content: ContentService get() = contentForTest ?: manager.contentService
     private val items: MediaItemService get() = manager.mediaItemService
 
     /** Max number of partial emissions to take from a feed observable (they otherwise page through the whole feed). */
@@ -52,6 +54,18 @@ object Repo {
     fun search(q: String): Observable<List<MediaGroup>> = feed(content.getSearchObserve(q))
     fun channel(item: MediaItem): Observable<List<MediaGroup>> = feed(content.getChannelObserve(item))
     fun channel(channelId: String): Observable<List<MediaGroup>> = feed(content.getChannelObserve(channelId))
+
+    /** The channel's tabs that Dalan knows, in our order; Videos already has its first page. Empty if YouTube lists none. */
+    fun channelTabs(channelId: String): Observable<List<Pair<ChannelTab, MediaGroup>>> =
+        ui(content.getChannelTabsObserve(channelId)
+            .map { groups -> ChannelTab.values().mapNotNull { t -> groups.firstOrNull { it.title == t.key }?.let { t to it } } }
+            .doOnNext { tabs -> tabs.forEach { AiSlop.prefetch(it.second) } }
+            .timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
+    /** The first page of one of [channelTabs]. */
+    fun channelTab(tab: MediaGroup): Observable<MediaGroup> =
+        ui(content.getChannelTabObserve(tab).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
     fun group(item: MediaItem): Observable<MediaGroup> =
         ui(content.getGroupObserve(item).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 

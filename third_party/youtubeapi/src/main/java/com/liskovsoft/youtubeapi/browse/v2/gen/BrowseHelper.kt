@@ -70,6 +70,23 @@ internal fun TabRenderer.getBrowseId(): String? = endpoint?.getBrowseId()
 internal fun TabRenderer.getReloadToken(): String? = content?.tvSurfaceContentRenderer?.continuation?.getContinuationToken()
 internal fun TabRenderer.getParams(): String? = endpoint?.getParams()
 internal fun TabRenderer.getThumbnails(): ThumbnailItem? = thumbnail
+
+// DALAN: the tabs of a channel page that this parser can read. Titles are localised, and the end of the params varies, but the params
+// always start with the tab's name as a protobuf string (base64: 0x12, length, name), so that start identifies the tab.
+private val CHANNEL_TABS = listOf(
+    "EgZ2aWRlb3" to "videos",
+    "EgZzaG9ydH" to "shorts",
+    "EgdzdHJlYW1z" to "streams",
+    "EglwbGF5bGlzdH" to "playlists",
+    "EghyZWxlYXNlc" to "releases",
+    "Eghwb2RjYXN0c" to "podcasts",
+)
+/** DALAN: YouTube's own name for a channel tab ("streams" is the Live tab), or null if it isn't one of [CHANNEL_TABS]. */
+internal fun TabRenderer.getChannelTabName(): String? = getParams()?.let { p -> CHANNEL_TABS.firstOrNull { p.startsWith(it.first) }?.second }
+/** DALAN */
+internal fun BrowseResult.getChannelTabs(): List<TabRenderer> = getTabs()?.filterNotNull()?.filter { it.getChannelTabName() != null && it.getBrowseId() != null }.orEmpty()
+/** DALAN: YouTube answers with the Home tab when a channel lacks the requested one, so check which one came. */
+internal fun BrowseResult.getLoadedChannelTab(name: String?): TabRenderer? = getChannelTabs().firstOrNull { it.content != null && it.getChannelTabName() == name }
 internal fun TabRenderer.hasNewContent(): Boolean = presentationStyle?.style == TAB_STYLE_NEW_CONTENT
 internal fun TabRenderer.getNestedShelves(): List<ShelfListWrapper?>? = getListRenderer()?.getNestedShelves()
 internal fun TabRenderer.getSections(): List<RichSectionRenderer?>? = getGridRenderer()?.getSections()

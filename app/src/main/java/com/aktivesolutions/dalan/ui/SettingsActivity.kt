@@ -295,13 +295,28 @@ class SettingsActivity : ThemedActivity() {
         return ContentLanguage.labelled().firstOrNull { it.first == tag }?.second ?: getString(R.string.language_auto)
     }
 
+    private fun countryLabel(): String {
+        val code = Settings.get(this).contentCountry
+        return ContentLanguage.labelledCountries().firstOrNull { it.first == code }?.second ?: getString(R.string.language_auto)
+    }
+
+    private fun applyLocale() = Settings.get(this).let { ContentLanguage.apply(it.contentLanguage, it.contentCountry) }
+
     private fun LinearLayout.content() {
         row(R.string.pref_content_language, { languageLabel() }) {
             val langs = ContentLanguage.labelled()
             pick(R.string.pref_content_language, listOf(getString(R.string.language_auto)) + langs.map { it.second }, listOf("") + langs.map { it.first },
-                "content_language", "") { ContentLanguage.apply(Settings.get(this@SettingsActivity).contentLanguage) }
+                "content_language", "") { applyLocale() }
         }
-        row(R.string.pref_country, { getString(R.string.pref_country_note) })
+        row(R.string.pref_country, { countryLabel() }) {
+            val countries = ContentLanguage.labelledCountries()
+            pick(R.string.pref_country, listOf(getString(R.string.language_auto)) + countries.map { it.second }, listOf("") + countries.map { it.first },
+                "content_country", "") { applyLocale() }
+        }
+        addView(text(this@SettingsActivity, 14f, themeColor(R.attr.dalanTextSecondary)).apply {
+            setText(R.string.pref_country_note)
+            setPadding(edgeMargin, dp(context, 4), edgeMargin, dp(context, 8))
+        })
     }
 
     private fun LinearLayout.playback() {

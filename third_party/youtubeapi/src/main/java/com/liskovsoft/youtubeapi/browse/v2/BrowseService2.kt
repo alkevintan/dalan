@@ -402,6 +402,33 @@ internal open class BrowseService2 {
         return result.ifEmpty { null }
     }
 
+    /**
+     * DALAN: the channel's tabs, titled with YouTube's name for them (see getChannelTabName). Videos comes with its items if the channel has
+     * it; load the others with [getChannelTab]. Empty: the channel has no tabs this parser can read. Null: the request failed.
+     */
+    fun getChannelTabs(channelId: String?): List<MediaGroup>? {
+        if (channelId == null || !channelId.startsWith("UC")) {
+            return emptyList()
+        }
+
+        val options = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS, channelId)
+        val result = getBrowseRedirect(channelId) {
+            RetrofitHelper.get(mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelVideosQuery(AppClient.WEB, it)))
+        }
+
+        return result?.getChannelTabs()?.map { tab -> TabMediaGroup(tab, options).apply { title = tab.getChannelTabName() } }
+    }
+
+    /** DALAN: the first page of one of [getChannelTabs]. Null if the request failed or YouTube answered with another tab. */
+    fun getChannelTab(tab: MediaGroup): MediaGroup? {
+        val channelId = tab.channelId ?: return null
+        val result = RetrofitHelper.get(mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelQuery(AppClient.WEB, channelId, tab.params)))
+
+        return result?.getLoadedChannelTab(tab.title)?.let {
+            TabMediaGroup(it, MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS, channelId)).apply { title = tab.title }
+        }
+    }
+
     private fun getChannelTV(channelId: String?, params: String?): Pair<List<MediaGroup?>?, String?>? {
         if (channelId == null) {
             return null

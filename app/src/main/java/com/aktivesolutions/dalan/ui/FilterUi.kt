@@ -29,7 +29,7 @@ object FilterUi {
         val icons = ArrayList<Int>()
         val labels = ArrayList<String>()
         val actions = ArrayList<() -> Unit>()
-        val channelId = item.channelId
+        val channelId = item.channelId?.takeUnless { it.startsWith("VL") } // VL...: a playlist's page, not a channel
         if (PlayQueue.accepts(item)) {
             icons.add(R.drawable.ic_queue_next); labels.add(context.getString(R.string.queue_play_next))
             actions.add { queued(context, PlayQueue.add(listOf(item), next = true) > 0) }
@@ -39,6 +39,10 @@ object FilterUi {
                 icons.add(R.drawable.ic_playlist_add); labels.add(context.getString(R.string.playlist_save_menu))
                 actions.add { PlaylistUi.save(context, item.videoId) }
             }
+        }
+        ShareUi.link(item)?.let { link ->
+            icons.add(R.drawable.ic_share); labels.add(context.getString(R.string.share))
+            actions.add { ShareUi.send(context, link, item.title) }
         }
         if (filtersApply && !channelId.isNullOrEmpty()) {
             val author = item.author?.takeIf { it.isNotBlank() } ?: item.title.orEmpty()

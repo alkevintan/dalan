@@ -23,6 +23,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -39,6 +40,8 @@ import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.player.PlaybackController
 import com.aktivesolutions.dalan.player.PlaybackService
+import com.aktivesolutions.dalan.player.SleepTimer
+import com.aktivesolutions.dalan.util.ShareLinks
 import com.aktivesolutions.dalan.util.VideoUrlParser
 import com.google.android.exoplayer2.C
 import com.google.android.exoplayer2.Player
@@ -75,6 +78,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private lateinit var controls: LinearLayout
     private lateinit var titleStrip: LinearLayout
     private lateinit var stripTitle: TextView
+    private lateinit var stripSleep: MaterialButton
     private lateinit var seek: SeekSlider
     private lateinit var positionText: TextView
     private lateinit var durationText: TextView
@@ -119,6 +123,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         override fun run() {
             updateProgress()
             updateKeepScreenOn()
+            updateSleep()
             handler.postDelayed(this, 500)
         }
     }
@@ -323,6 +328,9 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         titleStrip.addView(iconButton(dark, R.drawable.ic_arrow_back, R.string.back, Color.WHITE) { finish() }, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
         stripTitle = text(this, 18f, Color.WHITE).apply { oneLine() }
         titleStrip.addView(stripTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(this@PlayerActivity, 8) })
+        stripSleep = label("") { showSleepDialog() }.apply { setIconResource(R.drawable.ic_sleep); iconSize = dp(context, 24); setPadding(dp(context, 12), 0, dp(context, 12), 0) }
+        titleStrip.addView(stripSleep, LinearLayout.LayoutParams(-2, dp(this, 48)))
+        titleStrip.addView(control(R.drawable.ic_share, R.string.share) { share() }, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
         titleStrip.visibility = View.GONE
         playerFrame.addView(titleStrip, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
@@ -417,7 +425,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     private fun timeView() = text(this, 12f, Color.WHITE, medium = true).apply { text = clock(0); gravity = Gravity.CENTER; fontFeatureSettings = "tnum" }
 
-    private fun label(label: String, onClick: () -> Unit) = textButton(dark, label) { onClick(); scheduleHide() }.apply {
+    private fun label(label: String, onClick: () -> Unit): MaterialButton = textButton(dark, label) { onClick(); scheduleHide() }.apply {
         setTextColor(Color.WHITE); textSize = 14f; minWidth = dp(context, 48); minimumWidth = minWidth; oneLine()
         setPadding(dp(context, 6), 0, dp(context, 6), 0)
     }
@@ -547,11 +555,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         if (service?.player?.playWhenReady == true) handler.postDelayed(hideControls, 3500)
     }
 
-    private fun togglePlay() {
-        val p = service?.player ?: return
-        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
-        p.playWhenReady = !p.playWhenReady
-    }
+    private fun togglePlay() { controller?.togglePlay() }
 
     private fun seekBy(deltaMs: Long) {
         val p = service?.player ?: return
@@ -651,6 +655,76 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             c.setCaption(if (which == 0) null else tracks[which - 1]); updateQualityLabel()
         }
     }
+
+    // ------------------------------------------------------------------ sharing, sleep timer
+
+    /** Asks whether to start at the current moment, once the video has played for a bit. */
+    private fun share() {
+        val c = controller ?: return
+        val id = c.videoId ?: return
+        val link = ShareLinks.video(id) ?: return
+        val title = panel.title
+        val p = c.player
+        val at = (p.currentPosition / 1000).toInt()
+        if (at < SHARE_FROM_S || c.formatInfo?.isLive == true || p.playbackState == Player.STATE_ENDED) { ShareUi.send(this, link, title); return }
+        Sheets.menu(this, R.string.share, listOf(
+            Triple(R.drawable.ic_share, getString(R.string.share_video)) { ShareUi.send(this, link, title) },
+            Triple(R.drawable.ic_play_circle, getString(R.string.share_from, clock(at * 1000L))) { ShareUi.send(this, ShareLinks.video(id, at) ?: link, title) },
+        ))
+    }
+
+    private fun showSleepDialog() {
+        val timer = controller?.sleepTimer ?: return
+        val choices = listOf(SleepTimer.OFF) + SleepTimer.MINUTES + SleepTimer.END_OF_VIDEO
+        val labels = choices.map {
+            when (it) {
+                SleepTimer.OFF -> getString(R.string.sleep_off)
+                SleepTimer.END_OF_VIDEO -> getString(R.string.sleep_end)
+                else -> (if (it == 60) getString(R.string.sleep_hour) else resources.getQuantityString(R.plurals.sleep_minutes, it, it)).let { t -> if (it == timer.choice) getString(R.string.sleep_left, t, timer.minutesLeft) else t }
+            }
+        }
+        Sheets.choose(this, R.string.sleep_timer, labels, choices.indexOf(timer.choice)) { timer.set(choices[it]) }
+    }
+
+    /** What the sleep timer's buttons say: null when it is off. */
+    private fun sleepLabel(): String? {
+        val t = controller?.sleepTimer ?: return null
+        return when {
+            !t.isOn -> null
+            t.choice == SleepTimer.END_OF_VIDEO -> getString(R.string.sleep_end_short)
+            else -> getString(R.string.sleep_left_short, t.minutesLeft)
+        }
+    }
+
+    private var sleepShown: String? = ""
+
+    private fun updateSleep() {
+        val label = sleepLabel()
+        if (label == sleepShown) return
+        sleepShown = label
+        stripSleep.text = label.orEmpty()
+        stripSleep.iconPadding = if (label == null) 0 else dp(this, 6)
+        val color = if (label == null) Color.WHITE else dark.themeColor(androidx.appcompat.R.attr.colorPrimary)
+        stripSleep.setTextColor(color)
+        stripSleep.iconTint = ColorStateList.valueOf(color)
+        stripSleep.contentDescription = sleepDescription(label)
+        (infoList.findViewHolderForAdapterPosition(0) as? HeaderHolder)?.let { bindSleep(it) }
+    }
+
+    private fun sleepDescription(label: String?) = getString(R.string.sleep_timer) + if (label == null) "" else ", $label"
+
+    private fun bindSleep(h: HeaderHolder) {
+        val label = sleepLabel()
+        val on = label != null
+        h.sleep.text = label ?: getString(R.string.sleep_timer)
+        h.sleep.contentDescription = sleepDescription(label)
+        val fg = themeColor(if (on) MR.attr.colorOnPrimary else MR.attr.colorOnSecondaryContainer)
+        h.sleep.backgroundTintList = ColorStateList.valueOf(themeColor(if (on) androidx.appcompat.R.attr.colorPrimary else MR.attr.colorSecondaryContainer))
+        h.sleep.setTextColor(fg)
+        h.sleep.iconTint = ColorStateList.valueOf(fg)
+    }
+
+    override fun onSleepTimerChanged() = updateSleep()
 
     // ------------------------------------------------------------------ PlaybackController.Listener
 
@@ -818,6 +892,9 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             }
         }
 
+        // The header can come back from the list's cache without being bound again.
+        override fun onViewAttachedToWindow(h: RecyclerView.ViewHolder) { if (h is HeaderHolder) bindSleep(h) }
+
         override fun onViewRecycled(h: RecyclerView.ViewHolder) { if (h is CardHolder) ImageLoader.cancel(h.thumb) }
 
         private fun bindHeader(h: HeaderHolder) {
@@ -857,7 +934,11 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         }
 
         private fun bindActions(h: HeaderHolder, m: MediaItemMetadata?) {
-            h.actions.visibility = if (m != null && Repo.isSignedIn()) View.VISIBLE else View.GONE
+            val rating = if (m != null && Repo.isSignedIn()) View.VISIBLE else View.GONE
+            h.like.visibility = rating; h.dislike.visibility = rating; h.save.visibility = rating
+            h.share.setOnClickListener { share() }
+            h.sleep.setOnClickListener { showSleepDialog() }
+            bindSleep(h)
             val liked = panel.likeStatus == MediaItemMetadata.LIKE_STATUS_LIKE
             val disliked = panel.likeStatus == MediaItemMetadata.LIKE_STATUS_DISLIKE
             h.like.text = m?.likeCount?.takeIf { it.isNotBlank() } ?: getString(R.string.like)
@@ -907,8 +988,12 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             val like = tonalButton(c, "", R.drawable.ic_thumb_up) {} as MaterialButton
             val dislike = iconButton(c, R.drawable.ic_thumb_down, R.string.dislike) {} as MaterialButton
             val save = tonalButton(c, getString(R.string.save), R.drawable.ic_playlist_add) {}
-            actions.addView(like, gap()); actions.addView(dislike, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)).apply { rightMargin = dp(c, 8) }); actions.addView(save, gap())
-            box.addView(actions, 3, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(c, 8) }) // above the description
+            val share = tonalButton(c, getString(R.string.share), R.drawable.ic_share) {}
+            val sleep = tonalButton(c, getString(R.string.sleep_timer), R.drawable.ic_sleep) {} as MaterialButton
+            actions.addView(like, gap()); actions.addView(dislike, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)).apply { rightMargin = dp(c, 8) })
+            actions.addView(share, gap()); actions.addView(sleep, gap()); actions.addView(save, gap())
+            val actionsScroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(actions) } // phones can't fit them all
+            box.addView(actionsScroll, 3, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(c, 8) }) // above the description
 
             val comments = panelRow(R.drawable.ic_comment)
             comments.addView(text(c, 16f, medium = true).apply { setText(R.string.comments) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(c, 16) })
@@ -924,7 +1009,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             queue.addView(iconButton(c, R.drawable.ic_skip_next, R.string.play_next_now) { controller?.playNext() }, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
             queue.setOnClickListener { startActivity(Intent(c, QueueActivity::class.java)) }
             box.addView(queue, LinearLayout.LayoutParams(-1, -2))
-            return HeaderViews(box, title, stats, channel, avatarBox, name, chevron, desc, more, actions, like, dislike, save, comments, queue, queueTitle, queueNext)
+            return HeaderViews(box, title, stats, channel, avatarBox, name, chevron, desc, more, like, dislike, share, sleep, save, comments, queue, queueTitle, queueNext)
         }
     }
 
@@ -939,13 +1024,13 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     private class HeaderViews(val root: View, val title: TextView, val stats: TextView, val channel: View, val avatarBox: FrameLayout,
                               val name: TextView, val chevron: View, val desc: TextView, val more: Button,
-                              val actions: View, val like: MaterialButton, val dislike: MaterialButton, val save: View, val comments: View,
+                              val like: MaterialButton, val dislike: MaterialButton, val share: View, val sleep: MaterialButton, val save: View, val comments: View,
                               val queue: View, val queueTitle: TextView, val queueNext: TextView)
 
     private class HeaderHolder(v: HeaderViews) : RecyclerView.ViewHolder(v.root) {
         val title = v.title; val stats = v.stats; val channel = v.channel; val avatarBox = v.avatarBox
         val name = v.name; val chevron = v.chevron; val desc = v.desc; val more = v.more
-        val actions = v.actions; val like = v.like; val dislike = v.dislike; val save = v.save; val comments = v.comments
+        val like = v.like; val dislike = v.dislike; val share = v.share; val sleep = v.sleep; val save = v.save; val comments = v.comments
         val queue = v.queue; val queueTitle = v.queueTitle; val queueNext = v.queueNext
         var face: String? = null
     }
@@ -957,6 +1042,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         const val EXTRA_AUTHOR = "author"
         const val EXTRA_MIX_ID = "mix_id"
         private const val TYPE_HEADER = 0
+        /** Seconds played before "Share from" is offered. */
+        private const val SHARE_FROM_S = 10
         private const val TYPE_LABEL = 1
         private const val TYPE_VIDEO = 2
         /** Number of PlayerActivity instances currently started (visible). */

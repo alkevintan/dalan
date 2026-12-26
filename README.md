@@ -7,7 +7,7 @@ It resolves streams with SmartTube's [MediaServiceCore](https://github.com/yulis
 and plays them through SmartTube's ExoPlayer fork, which handles DASH, HLS and YouTube's SABR protocol.
 No Google account or Google Play Services is needed (signing in is optional).
 
-- Package `com.aktivesolutions.dalan`, version 0.5.0
+- Package `com.aktivesolutions.dalan`, version 0.6.0
 - minSdk 21 (Android 5.0), targetSdk 25
 - Native code: `armeabi-v7a`. This runs on 32-bit ARM devices and on 64-bit ARM devices that can run
   32-bit apps, which is most of them before about 2023. It won't run on 64-bit-only devices or on x86.
@@ -26,7 +26,9 @@ No Google account or Google Play Services is needed (signing in is optional).
   and bottom sheets. From 600dp: a navigation rail, a 3-column grid and dialogs. From 840dp: 4 columns and two-pane
   settings. Remotes and keyboards get a visible focus outline.
 - **Loading:** one Material loading indicator, shown only when a load takes longer than 0.2 s.
-- **Search** from a bar that is always visible, with suggestions, **channel pages** (an uploads grid) and **related videos**.
+- **Search** from a bar that is always visible, with suggestions, **channel pages** and **related videos**.
+- **Channel tabs:** Videos, Shorts, Live, Playlists, Releases and Podcasts, whichever the channel has. Playlists, releases and podcasts
+  open as a list with Play all. Music channels that YouTube gives no tabs show their uploads.
 - **Player:**
   - Landscape: the video fills the screen. Portrait: a 16:9 player with the title, channel, views and
     date, an expandable description and the related list below. Leaving fullscreen in landscape puts the related videos in a pane beside the video.
@@ -38,6 +40,10 @@ No Google account or Google Play Services is needed (signing in is optional).
 - **Queue:** long-press a video for Play next or Add to queue. The queue plays before autoplay (also with autoplay off), then a mix it
   interrupted goes on. Open it from the player or the bar at the bottom to reorder it, take videos out or clear it. It is kept when the app closes.
   Next is in the player, the notification and on media keys.
+- **Share** a video (from the start or the current moment), channel or playlist as a YouTube link: from the player, the long-press menu,
+  and channel and playlist pages. Private lists such as Watch later have no link to share.
+- **Sleep timer:** pauses playback after 10 to 60 minutes or at the end of the video, before the queue or autoplay goes on. It is in the player,
+  below the title and in the fullscreen bar, and ends when you close the player session.
 - **Comments:** open them below the video, with replies. Read only; no account needed.
 - **Your playlists** (signed in): browse them, Play all (up to 200 videos), save a video to one or take it out, and create new ones.
 - **Rate videos** (signed in): Like and Dislike below the video. Long-press a card for "Not interested" or "Don't recommend this channel".
@@ -58,8 +64,9 @@ No Google account or Google Play Services is needed (signing in is optional).
   a channel as AI slop, or, where a listed channel is still shown (its own page), to always show it. It follows the content
   filter rules: never History or a video you open yourself.
 - **Content language:** Settings > Content > Content language picks the language YouTube uses for recommendations,
-  trending, search and search suggestions. YouTube picks the country from your network location, so it can't be
-  changed. Changing the language reloads the current feed.
+  trending, search and search suggestions. Changing it reloads the current feed.
+- **Content country:** Settings > Content > Content country picks the country for the Gaming, News, Live and Sports feeds. Search and Music
+  mostly follow your network location. It does not unlock videos that are blocked where you are.
 - **In-app updates:** checks the app registry (an F-Droid repo, see Install) once a day (switch off in Settings > Updates)
   and offers to download, verify and install the new APK. It checks the repo's signing key, the APK's SHA-256, and that the
   APK has the same package and signing key as the installed one. Settings > Updates > Check for updates runs it by hand.
@@ -162,7 +169,7 @@ https://registry.aktivesolutions.com/repo?fingerprint=90A043263B2788E17BD12B9DAA
 ```
 Or sideload the APK from [GitHub Releases](https://github.com/alkevintan/dalan/releases), for example:
 ```
-adb install -r dalan-0.5.0.apk
+adb install -r dalan-0.6.0.apk
 ```
 Or copy it to the device (LocalSend, USB, a download) and open it with "Install unknown apps" allowed.
 

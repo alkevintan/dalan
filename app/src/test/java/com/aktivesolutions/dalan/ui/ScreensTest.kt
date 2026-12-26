@@ -11,28 +11,38 @@ import android.view.View
 import android.view.ViewGroup
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.AiSlop
+import com.aktivesolutions.dalan.data.ChannelTab
+import com.aktivesolutions.dalan.data.ContentLanguage
 import com.aktivesolutions.dalan.data.FilterRule
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.data.Scope
 import com.aktivesolutions.dalan.data.Settings
+import com.aktivesolutions.dalan.player.DalanTrackSelector
+import com.aktivesolutions.dalan.player.PlaybackController
 import com.aktivesolutions.dalan.player.PlaybackService
+import com.google.android.exoplayer2.ExoPlayerFactory
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.tabs.TabLayout
+import com.liskovsoft.googlecommon.common.locale.LocaleManager
 import com.liskovsoft.mediaserviceinterfaces.data.CommentGroup
 import com.liskovsoft.mediaserviceinterfaces.data.CommentItem
 import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
 import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo
 import io.reactivex.subjects.PublishSubject
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import io.reactivex.plugins.RxJavaPlugins
+import io.reactivex.Observable
+import io.reactivex.schedulers.Schedulers
 import io.reactivex.schedulers.TestScheduler
+import com.liskovsoft.mediaserviceinterfaces.ContentService
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,10 +99,12 @@ class ScreensTest {
 
     @After fun tearDown() {
         closeAll()
+        controllers.forEach { it.release(); it.player.release() }
         RxJavaPlugins.reset()
         Filters.rules.forEach { Filters.delete(it.id) }
         PlayQueue.clear()
         Repo.signedInForTest = null
+        Repo.contentForTest = null
     }
 
     private fun size(q: String, dark: Boolean) {
@@ -472,6 +484,213 @@ class ScreensTest {
             assertTrue(p.window.decorView.texts().containsAll(listOf("19K", "Save", "Comments", "Queue · 3 videos")))
             p.finish(); m.finish()
         }
+    }
+
+    /** Gives a player screen something that plays (no service here: it can't be bound). */
+    private fun play(p: PlayerActivity, atMs: Long): PlaybackController {
+        val selector = DalanTrackSelector()
+        val c = PlaybackController(p, ExoPlayerFactory.newSimpleInstance(p, selector), selector).also { controllers.add(it) }
+        PlayerActivity::class.java.getDeclaredField("controller").apply { isAccessible = true }.set(p, c)
+        c.listener = p
+        c.open("abcdefghijk"); c.player.seekTo(atMs)
+        p.onMetadata(metadata()); idle()
+        return c
+    }
+    private val controllers = ArrayList<PlaybackController>()
+
+    private fun View.click(text: String) {
+        val out = ArrayList<View>()
+        findViewsWithText(out, text, View.FIND_VIEWS_WITH_TEXT or View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        var v: View = out.first { it.isShown && ((it as? android.widget.TextView)?.text?.toString() == text || it.contentDescription?.toString()?.startsWith(text) == true) }
+        while (!v.isClickable) v = v.parent as View
+        v.performClick(); idle()
+    }
+
+    private fun dialogRoot() = ShadowDialog.getLatestDialog().window!!.decorView
+
+    /** The text handed to the system's list of apps. */
+    private fun shared(a: Activity): String? {
+        val i = shadowOf(a).nextStartedActivity ?: return null
+        assertEquals(Intent.ACTION_CHOOSER, i.action)
+        return i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!.also { assertEquals("text/plain", it.type) }.getStringExtra(Intent.EXTRA_TEXT)
+    }
+
+    /** Signed out: Share and Sleep timer show below the title, the ratings don't. */
+    @Test fun shareAndSleepTimer() {
+        Repo.signedInForTest = false
+        for ((name, q) in sizes) for (dark in listOf(false, true)) {
+            size(q, dark)
+            val a = build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(android.os.Bundle().apply { putBoolean("fullscreen", false) }).start().resume().visible().get(); idle()
+            val c = play(a, 4_000)
+            val root = a.window.decorView
+            assertFalse("Save" in root.texts())
+            root.click("Share"); assertEquals("too early to ask", "https://youtu.be/abcdefghijk", shared(a))
+            c.player.seekTo(116_000)
+            root.click("Share"); shot("share-$name-$dark", dialogRoot()); dialogRoot().click("Share video")
+            assertEquals("https://youtu.be/abcdefghijk", shared(a))
+            root.click("Share"); dialogRoot().click("Share from 1:56")
+            assertEquals("https://youtu.be/abcdefghijk?t=116", shared(a))
+
+            PlaybackController::class.java.getDeclaredField("formatInfo").apply { isAccessible = true }.set(c, fake<MediaItemFormatInfo>(mapOf("isLive" to true)))
+            root.click("Share"); assertEquals("a live video has no moment to share", "https://youtu.be/abcdefghijk", shared(a))
+
+            root.click("Sleep timer"); dialogRoot().click("30 minutes")
+            assertTrue("30 min" in root.texts())
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6 * 60 + 5))
+            assertTrue("24 min" in root.texts())
+            shot("sleep-on-$name-$dark", a)
+            root.click("Sleep timer"); shot("sleep-$name-$dark", dialogRoot())
+            assertTrue("30 minutes, 24 left" in dialogRoot().texts())
+            dialogRoot().click("End of this video"); assertTrue("End of video" in root.texts())
+            root.click("Sleep timer"); dialogRoot().click("Off"); assertTrue("Sleep timer" in root.texts())
+        }
+    }
+
+    @Test fun fullscreenShareAndSleepTimer() {
+        size(tablet, false)
+        val a = build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(android.os.Bundle().apply { putBoolean("fullscreen", true) }).start().resume().visible().get(); idle()
+        val c = play(a, 2_000)
+        shot("fullscreen-timer-off", a)
+        c.sleepTimer.set(45); idle()
+        assertTrue("45 min" in a.window.decorView.texts())
+        shot("fullscreen-timer-on", a)
+        a.window.decorView.click("Share"); assertEquals("https://youtu.be/abcdefghijk", shared(a))
+    }
+
+    @Test fun menuShares() {
+        size(phone, false)
+        val a = start<MainActivity>()
+        fun share(item: MediaItem, filtersApply: Boolean = true): String? {
+            FilterUi.showItemMenu(a, item, {}, {}, filtersApply); idle()
+            if ("Share" !in dialogRoot().texts()) return null
+            dialogRoot().click("Share"); return shared(a)
+        }
+        assertEquals("https://youtu.be/video000001", share(video(1)))
+        assertEquals("https://www.youtube.com/channel/UCSJ4gkVC6NrvII8umztf0Ow", share(fake(mapOf("getType" to MediaItem.TYPE_CHANNEL, "getChannelId" to "UCSJ4gkVC6NrvII8umztf0Ow", "getTitle" to "Lofi"))))
+        assertEquals("https://www.youtube.com/playlist?list=PL718D16542AE44430", share(fake(mapOf("getType" to MediaItem.TYPE_PLAYLIST, "getChannelId" to "VLPL718D16542AE44430", "getTitle" to "Funk"))))
+        assertNull("Watch later is private", share(fake(mapOf("getType" to MediaItem.TYPE_PLAYLIST, "getChannelId" to "VLWL", "getPlaylistId" to "WL", "getTitle" to "Watch later"))))
+    }
+
+    private fun tab(t: ChannelTab, items: List<MediaItem> = emptyList()): Pair<ChannelTab, MediaGroup> =
+        t to fake(mapOf("getTitle" to t.key, "getMediaItems" to ArrayList(items), "getChannelId" to "UCSJ4gkVC6NrvII8umztf0Ow"))
+
+    private fun page(i: Int): MediaItem = fake(mapOf("getType" to if (i % 2 == 0) MediaItem.TYPE_PLAYLIST else MediaItem.TYPE_VIDEO, "getVideoId" to "video%06d".format(i),
+        "getPlaylistId" to "PL718D16542AE4443$i", "getTitle" to titles[i % titles.size], "getSecondTitle" to "The Tin Orchards", "getBadgeText" to "${i + 8} videos"))
+
+    @Test fun channelTabs() {
+        for ((name, q) in sizes) for (dark in listOf(false, true)) {
+            size(q, dark)
+            val a = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, "UCSJ4gkVC6NrvII8umztf0Ow").putExtra(ChannelActivity.EXTRA_NAME, "The Tin Orchards"))
+            val tl = a.find<TabLayout>()!!
+            assertEquals("no tab row until the tabs are known", View.GONE, tl.visibility)
+            a.showTabs(listOf(tab(ChannelTab.VIDEOS, (0..9).map { video(it) }), tab(ChannelTab.SHORTS), tab(ChannelTab.LIVE), tab(ChannelTab.PLAYLISTS, (0..7).map { page(it) }), tab(ChannelTab.RELEASES))); idle()
+            shot("channeltabs-videos-$name-$dark", a)
+            assertEquals(View.VISIBLE, tl.visibility)
+            assertEquals(listOf("Videos", "Shorts", "Live", "Playlists", "Releases"), (0 until tl.tabCount).map { tl.getTabAt(it)!!.text.toString() })
+            assertFalse("Uploads" in a.window.decorView.texts())
+            val box = a.find<FeedView>()!!.parent as ViewGroup
+            tl.getTabAt(1)!!.select(); idle()
+            assertEquals("only the open tab's list shows", listOf(View.GONE, View.VISIBLE), (0 until box.childCount).map { box.getChildAt(it).visibility })
+            tl.getTabAt(3)!!.select(); idle()
+            shot("channeltabs-playlists-$name-$dark", a)
+            tl.getTabAt(0)!!.select(); idle()
+            assertEquals("lists are kept", 3, box.childCount)
+            assertTrue(titles[0] in a.window.decorView.texts())
+            a.window.decorView.click("Share"); assertEquals("https://www.youtube.com/channel/UCSJ4gkVC6NrvII8umztf0Ow", shared(a))
+        }
+    }
+
+    @Test fun channelTabIsRememberedAndErrorsOfferRetry() {
+        size(phone, false)
+        val c = build(ChannelActivity::class.java, Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, "UCSJ4gkVC6NrvII8umztf0Ow")).create(android.os.Bundle().apply { putString("tab", "playlists") })
+        val a = c.start().resume().visible().get(); idle()
+        a.showTabs(listOf(tab(ChannelTab.VIDEOS, listOf(video(1))), tab(ChannelTab.PLAYLISTS))); idle()
+        val tl = a.find<TabLayout>()!!
+        assertEquals("Playlists", tl.getTabAt(tl.selectedTabPosition)!!.text)
+        val feed = a.find<FeedView>()!!
+        var retried = false
+        feed.showError("HTTP 500") { retried = true }; idle()
+        a.window.decorView.click("Retry"); assertTrue(retried)
+    }
+
+    private fun answer(vararg v: Pair<String, Any?>) {
+        RxJavaPlugins.setIoSchedulerHandler { Schedulers.trampoline() }
+        Repo.contentForTest = fake<ContentService>(mapOf(*v))
+    }
+
+    private fun openChannel() = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, "UCSJ4gkVC6NrvII8umztf0Ow"))
+
+    @Test fun aTabLoadsOnceAndCanBeRetried() {
+        size(phone, false)
+        var loads = 0
+        var reply: Observable<MediaGroup> = Observable.error(java.io.IOException("HTTP 500"))
+        var cancelled = 0
+        answer("getChannelTabsObserve" to Observable.just(listOf(tab(ChannelTab.VIDEOS, listOf(video(1))).second, tab(ChannelTab.SHORTS).second)),
+            "getChannelTabObserve" to Observable.defer { loads++; reply })
+        val a = openChannel()
+        val tl = a.find<TabLayout>()!!
+        assertTrue(titles[1] in a.window.decorView.texts()); assertEquals("Videos came with the tabs", 0, loads)
+        tl.getTabAt(1)!!.select(); idle()
+        assertTrue("HTTP 500" in a.window.decorView.texts())
+        reply = Observable.never<MediaGroup>().doOnDispose { cancelled++ }
+        a.window.decorView.click("Retry"); assertEquals(2, loads)
+        tl.getTabAt(0)!!.select(); idle(); assertEquals("left while loading", 1, cancelled)
+        reply = Observable.just(tab(ChannelTab.SHORTS, listOf(video(2))).second)
+        tl.getTabAt(1)!!.select(); idle()
+        assertTrue(titles[2] in a.window.decorView.texts()); assertEquals(3, loads)
+        tl.getTabAt(0)!!.select(); tl.getTabAt(1)!!.select(); idle(); assertEquals("kept", 3, loads)
+    }
+
+    @Test fun withoutTabsTheUploadsShow() {
+        size(phone, false)
+        for (tabs in listOf(Observable.just(emptyList<MediaGroup>()), Observable.error(java.io.IOException("x")))) {
+            answer("getChannelTabsObserve" to tabs, "getChannelObserve" to Observable.just(listOf(
+                fake<MediaGroup>(mapOf("getType" to MediaGroup.TYPE_CHANNEL_UPLOADS, "getMediaItems" to arrayListOf(video(3)))))))
+            val a = openChannel()
+            assertEquals(View.GONE, a.find<TabLayout>()!!.visibility)
+            assertTrue(a.window.decorView.texts().containsAll(listOf("Uploads", titles[3])))
+        }
+    }
+
+    @Test fun aNewCountryReloadsTheFeed() {
+        size(phone, false)
+        Repo.signedInForTest = false
+        ContentLanguage.apply("", "")
+        var loads = 0
+        val feed = Observable.defer { loads++; Observable.just(rows()) }
+        answer("getHomeObserve" to Observable.empty<List<MediaGroup>>(), *listOf("Music", "Gaming", "News", "Sports", "Live").map { "get${it}Observe" to feed }.toTypedArray())
+        val c = build(MainActivity::class.java).setup(); idle()
+        assertEquals(1, loads)
+        c.pause(); c.resume(); idle(); assertEquals(1, loads)
+        c.pause(); ContentLanguage.apply("", "JP"); c.resume(); idle(); assertEquals(2, loads)
+        ContentLanguage.apply("", "")
+    }
+
+    /** YouTube lists a podcast as its first episode, and a playlist with its first video: both must open the list. */
+    @Test fun playlistTabsOpenPages() {
+        size(phone, false)
+        val a = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, "UCSJ4gkVC6NrvII8umztf0Ow"))
+        a.showTabs(listOf(tab(ChannelTab.PODCASTS, listOf(page(1))))); idle()
+        a.window.decorView.click(titles[1])
+        val i = shadowOf(a).nextStartedActivity
+        assertEquals(ChannelActivity::class.java.name, i.component!!.className)
+        assertEquals("VLPL718D16542AE44431", Repo.pendingItem!!.channelId)
+        assertEquals("https://www.youtube.com/playlist?list=PL718D16542AE44431", i.getStringExtra(ChannelActivity.EXTRA_SHARE_LINK))
+    }
+
+    @Test fun contentCountryIsApplied() {
+        size(tablet, false)
+        val a = build(SettingsActivity::class.java).create(android.os.Bundle().apply { putString("category", "content") }).start().resume().visible().get(); idle()
+        rowOf(a, R.string.pref_country).performClick(); idle()
+        ContentLanguage.apply("", "")
+        val before = ContentLanguage.version
+        dialogRoot().click("Japan")
+        assertEquals("JP", Settings.get(a).contentCountry)
+        assertEquals("JP", LocaleManager.instance().country)
+        assertEquals(before + 1, ContentLanguage.version)
+        assertTrue("Japan" in a.window.decorView.texts())
+        shot("settings-country", a)
+        Settings.get(a).prefs.edit().remove("content_country").commit(); ContentLanguage.apply("", "")
     }
 
     /** A user's playlist opens its page even when it comes with a first video. */

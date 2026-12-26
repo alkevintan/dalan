@@ -33,8 +33,8 @@ class DalanApp : Application() {
         // unhold() just makes sure a stale instance is rebuilt after the context exists.
         GlobalPreferences.instance(this)
         LocaleManager.unhold()
-        Settings.get(this).prefs.let { if (it.contains("region")) it.edit().remove("region").apply() } // obsolete country pref
-        ContentLanguage.apply(Settings.get(this).contentLanguage)
+        Settings.get(this).prefs.let { if (it.contains("region")) it.edit().remove("region").apply() } // obsolete country pref, now content_country
+        Settings.get(this).let { ContentLanguage.apply(it.contentLanguage, it.contentCountry) }
         // The sign-in service restores accounts on a background thread; do it synchronously (idempotent)
         // so Repo.isSignedIn() is right as soon as MainActivity starts.
         try { YouTubeAccountManager.instance(YouTubeSignInService.instance()).init() } catch (e: Throwable) { Log.w("DalanApp", "account restore failed", e) }

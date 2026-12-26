@@ -49,6 +49,8 @@ class PlaybackController(
         fun onTracksChanged()
         /** The metadata request failed: the UI should stop showing a loading skeleton. */
         fun onMetadataFailed() {}
+        /** The sleep timer was set, cancelled or went off. */
+        fun onSleepTimerChanged() {}
     }
 
     var listener: Listener? = null
@@ -78,6 +80,17 @@ class PlaybackController(
         private set
     var chosenCaption: MediaSubtitle? = null
         private set
+
+    val sleepTimer = SleepTimer({ fallAsleep() }, { listener?.onSleepTimerChanged() })
+    /** The sleep timer paused playback, and nobody resumed it yet: nothing may start by itself. */
+    private var asleep = false
+    private var wasPlaying = false // last playWhenReady seen
+    private var lastState = Player.STATE_IDLE // last playbackState seen for the current load
+
+    private fun fallAsleep() {
+        asleep = true // also stops a video that is still loading: see start()
+        player.playWhenReady = false
+    }
 
     private val mix = MixQueue()
     /** Playlist id of the mix being played, or null. */
@@ -119,7 +132,7 @@ class PlaybackController(
         if (++bufferingTicks < STALL_TICKS) return
         bufferingTicks = 0
         if (isNearEnd()) {
-            if (hasNextAtEnd()) onEnded() else player.playWhenReady = false
+            if (hasNextAtEnd() || sleepTimer.choice == SleepTimer.END_OF_VIDEO) onEnded() else player.playWhenReady = false
             return
         }
         val e = (player.currentManifest as? SabrManifest)?.unthrownError ?: return
@@ -179,6 +192,7 @@ class PlaybackController(
             return
         }
         savePosition()
+        asleep = false
         mix.onOpened(id, mixId)
         afterQueue = null
         if (id != videoId) captionsFailed = false
@@ -217,6 +231,7 @@ class PlaybackController(
     /** Re-resolves the current video (after an error) and continues at [positionMs]. */
     private fun load(id: String, startMs: Long) {
         bufferingTicks = 0
+        lastState = Player.STATE_IDLE
         cancelRetry()
         formatAction?.dispose() // never more than one formatInfo request in flight
         player.stop(true)
@@ -271,7 +286,7 @@ class PlaybackController(
             if (startMs > 0) player.seekTo(startMs) else player.seekTo(0)
             player.prepare(source, startMs <= 0, true)
         }
-        player.playWhenReady = true
+        player.playWhenReady = !asleep
         updateTick()
     }
 
@@ -287,6 +302,14 @@ class PlaybackController(
     }
 
     // ---------------------------------------------------------------- user controls
+
+    /** Plays on, or from the start when the video is over. */
+    fun play() {
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        player.playWhenReady = true
+    }
+
+    fun togglePlay() { if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.playWhenReady = false else play() }
 
     fun availableHeights(): List<Int> = selector.availableHeights
     fun chosenHeight(): Int? = selector.chosenHeight
@@ -340,6 +363,7 @@ class PlaybackController(
     fun retry() {
         val id = videoId ?: return
         lastError = null
+        asleep = false
         listener?.onErrorCleared()
         cancelRetry()
         recovery.reset(id)
@@ -349,7 +373,12 @@ class PlaybackController(
     // ---------------------------------------------------------------- Player.EventListener
 
     override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) {
-        if (playbackState == Player.STATE_ENDED) onEnded()
+        if (playWhenReady && !wasPlaying) { asleep = false; sleepTimer.onResumed() }
+        wasPlaying = playWhenReady
+        // Only when it gets there: pressing Play on a finished video reports "ended" once more before it starts over.
+        val justEnded = playbackState == Player.STATE_ENDED && lastState != Player.STATE_ENDED
+        lastState = playbackState
+        if (justEnded && !asleep) onEnded()
         updateTick()
         if (!playWhenReady) savePosition()
     }
@@ -374,7 +403,7 @@ class PlaybackController(
             else -> FailureKind.UNEXPECTED
         }
         // The last segment failed: the video is over, don't reload it.
-        if (error.type == ExoPlaybackException.TYPE_SOURCE && isNearEnd() && hasNextAtEnd()) { onEnded(); return }
+        if (error.type == ExoPlaybackException.TYPE_SOURCE && isNearEnd() && hasNextAtEnd() && !asleep && sleepTimer.choice != SleepTimer.END_OF_VIDEO) { onEnded(); return }
         // A subtitle problem must not kill playback: drop the caption and carry on.
         val subtitleError = error.type == ExoPlaybackException.TYPE_RENDERER &&
             player.getRendererType(error.rendererIndex) == C.TRACK_TYPE_TEXT
@@ -431,6 +460,7 @@ class PlaybackController(
     private fun onEnded() {
         val id = videoId ?: return
         resume.save(id, 0, 0) // finished: forget the position
+        if (sleepTimer.choice == SleepTimer.END_OF_VIDEO) { sleepTimer.set(SleepTimer.OFF); fallAsleep(); return }
         if (hasNextAtEnd()) playNext()
     }
 
@@ -488,6 +518,7 @@ class PlaybackController(
     fun release() {
         savePosition()
         handler.removeCallbacksAndMessages(null)
+        sleepTimer.release()
         formatAction?.dispose(); metaAction?.dispose()
         player.removeListener(this)
         builder.release()

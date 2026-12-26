@@ -169,6 +169,17 @@ object Sheets {
         return d
     }
 
+    /** A list of actions: a bottom sheet on phones, a dialog elsewhere. */
+    fun menu(c: Context, title: Int, rows: List<Triple<Int, String, () -> Unit>>) {
+        lateinit var dialog: android.app.Dialog
+        val col = column(c)
+        for ((icon, label, action) in rows) col.addView(menuRow(c, icon, label) { dialog.dismiss(); action() })
+        if (useSheet(c)) {
+            col.addView(text(c, 22f).apply { setText(title); setPadding(dp(c, 24), 0, dp(c, 24), dp(c, 8)) }, 0)
+            dialog = bottomSheet(c, col).also { it.show() }
+        } else dialog = MaterialAlertDialogBuilder(c).setTitle(title).setView(col).setNegativeButton(R.string.cancel, null).showSized(400)
+    }
+
     /** One choice from a list: a bottom sheet on phones, a dialog elsewhere. */
     fun choose(c: Context, title: Int, labels: List<String>, checked: Int, onPick: (Int) -> Unit) {
         if (!useSheet(c)) { chooseDialog(c, title, labels, checked, onPick); return }

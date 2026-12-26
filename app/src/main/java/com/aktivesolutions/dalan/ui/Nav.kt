@@ -44,6 +44,7 @@ object Nav {
             Intent(context, ChannelActivity::class.java)
                 .putExtra(ChannelActivity.EXTRA_NAME, item.title)
                 .putExtra(ChannelActivity.EXTRA_PLAYLIST, true)
+                .putExtra(ChannelActivity.EXTRA_SHARE_LINK, ShareUi.link(item))
         )
     }
 

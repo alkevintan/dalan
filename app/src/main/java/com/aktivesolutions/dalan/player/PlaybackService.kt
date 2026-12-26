@@ -120,7 +120,7 @@ class PlaybackService : Service() {
 
         session = MediaSession(this, "Dalan")
         session.setCallback(object : MediaSession.Callback() {
-            override fun onPlay() { player.playWhenReady = true }
+            override fun onPlay() { controller.play() }
             override fun onPause() { player.playWhenReady = false }
             override fun onSkipToNext() { controller.playNext() }
             override fun onSeekTo(pos: Long) { player.seekTo(pos) }
@@ -136,7 +136,7 @@ class PlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action != ACTION_CLOSE) closed = false
         when (intent?.action) {
-            ACTION_TOGGLE -> player.playWhenReady = !player.playWhenReady
+            ACTION_TOGGLE -> controller.togglePlay()
             ACTION_NEXT -> controller.playNext()
             ACTION_CLOSE -> closeService()
         }
@@ -145,6 +145,7 @@ class PlaybackService : Service() {
 
     private fun closeService() {
         handler.removeCallbacks(tick); sessionTick = false
+        controller.sleepTimer.set(SleepTimer.OFF)
         player.stop(true)
         player.playWhenReady = false
         releaseLocks()

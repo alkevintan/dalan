@@ -416,6 +416,24 @@ class YouTubeContentService implements ContentService {
         return item != null && item.getChannelId() != null ? getChannelSortingOptionsObserve(item.getChannelId()) : null;
     }
 
+    /** DALAN */
+    @Override
+    public Observable<List<MediaGroup>> getChannelTabsObserve(String channelId) {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+            return getBrowseService2().getChannelTabs(UtilsService.canonicalChannelId(channelId));
+        });
+    }
+
+    /** DALAN */
+    @Override
+    public Observable<MediaGroup> getChannelTabObserve(MediaGroup tab) {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+            return getBrowseService2().getChannelTab(tab);
+        });
+    }
+
     @Override
     public MediaGroup getChannelSearch(String channelId, String query) {
         checkSigned();

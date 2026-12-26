@@ -1,0 +1,9 @@
+# Checks for `pm verify <KEY>`. Each runs via `bash -lc` in the repo root (default timeout 600s).
+order = ["test", "secrets"]
+
+[checks.test]
+cmd = "./gradlew --console=plain -q :app:testDebugUnitTest :youtubeapi:testDebugUnitTest"
+
+[checks.secrets]
+# gitleaks is not installed on this host; lightweight substitute (no values printed).
+cmd = "! git ls-files -co --exclude-standard | grep -E '\\.(jks|keystore|p12|pem)$' && ! git grep -lI --untracked -E '(STORE|KEY)_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AKIA[0-9A-Z]{16}' -- . ':!.claude/verify.toml'"

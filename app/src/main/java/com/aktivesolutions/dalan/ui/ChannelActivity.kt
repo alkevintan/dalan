@@ -3,19 +3,29 @@ package com.aktivesolutions.dalan.ui
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
-import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.aktivesolutions.dalan.R
+import com.aktivesolutions.dalan.data.ChannelTab
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
+import com.aktivesolutions.dalan.util.ShareLinks
+import com.google.android.material.tabs.TabLayout
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import io.reactivex.Observable
 import io.reactivex.disposables.Disposable
+import java.util.concurrent.TimeoutException
 
-/** Channel page: one bar with avatar and name, then the uploads. Also used for playlists (EXTRA_PLAYLIST). */
+/** Channel page: one bar with avatar and name, then the channel's tabs. Also used for playlists (EXTRA_PLAYLIST). */
 class ChannelActivity : ThemedActivity() {
+    /** The list on the screen: the open tab's, or the only one. */
     private lateinit var feed: FeedView
+    private lateinit var feedBox: FrameLayout
+    private lateinit var tabs: TabLayout
+    private lateinit var uploadsLabel: View
+    private var pages: List<Page> = emptyList()
+    private var wantedTab: String? = null
     private lateinit var mini: MiniPlayer
     private var channelId: String? = null
     private var isPlaylist = false
@@ -38,6 +48,7 @@ class ChannelActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         channelId = intent.getStringExtra(EXTRA_CHANNEL_ID)
         isPlaylist = intent.getBooleanExtra(EXTRA_PLAYLIST, false)
+        wantedTab = savedInstanceState?.getString("tab")
         val name = intent.getStringExtra(EXTRA_NAME) ?: ""
         title = name
 
@@ -51,14 +62,35 @@ class ChannelActivity : ThemedActivity() {
         playAll = tonalButton(this, getString(R.string.playlist_play_all), R.drawable.ic_play) { playAll() }
         playAll.visibility = View.GONE // until there is something to play
         if (isPlaylist) top.addView(playAll, LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 8) })
+        (if (isPlaylist) intent.getStringExtra(EXTRA_SHARE_LINK) else ShareLinks.channel(channelId))?.let { link ->
+            top.addView(iconButton(this, R.drawable.ic_share, R.string.share) { ShareUi.send(this, link, top.title.text.toString()) },
+                LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 4); rightMargin = -dp(this@ChannelActivity, 12) })
+        }
         feed = FeedView(this)
         feed.titleOnlyFilters = !isPlaylist // on a channel's own page its channel block / name rules would hide everything
         root.addView(top)
-        if (!isPlaylist) root.addView(text(this, 16f, medium = true).apply {
+        uploadsLabel = text(this, 16f, medium = true).apply {
             setText(R.string.uploads)
             setPadding(edgeMargin, dp(context, 4), edgeMargin, dp(context, 4))
-        })
-        root.addView(feed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            visibility = View.GONE
+        }
+        root.addView(uploadsLabel)
+        tabs = TabLayout(this).apply {
+            setBackgroundColor(0)
+            tabMode = TabLayout.MODE_SCROLLABLE
+            tabGravity = TabLayout.GRAVITY_START
+            setPadding(if (widthClass == WidthClass.COMPACT) 0 else edgeMargin - dp(context, 16), 0, 0, 0)
+            visibility = View.GONE // until the channel's tabs are known
+            addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+                override fun onTabSelected(t: TabLayout.Tab) = openTab(t.tag as Page)
+                override fun onTabUnselected(t: TabLayout.Tab) {}
+                override fun onTabReselected(t: TabLayout.Tab) = feed.scrollToTop()
+            })
+        }
+        root.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
+        feedBox = FrameLayout(this)
+        feedBox.addView(feed, FrameLayout.LayoutParams(MATCH, MATCH))
+        root.addView(feedBox, LinearLayout.LayoutParams(MATCH, 0, 1f))
         mini = MiniPlayer(this)
         root.addView(mini.view)
         setContentView(root)
@@ -85,6 +117,14 @@ class ChannelActivity : ThemedActivity() {
         }
         val id = channelId
         if (id == null) { feed.showEmpty(); return }
+        // No tabs (a music channel, or the list didn't load): show the uploads as one list.
+        action = Repo.channelTabs(id).subscribe({ if (it.isEmpty()) loadUploads(id) else showTabs(it) }, { e ->
+            if (e is TimeoutException) feed.showError(null) { load() } else loadUploads(id)
+        })
+    }
+
+    private fun loadUploads(id: String) {
+        uploadsLabel.visibility = View.VISIBLE
         var shown = false
         var last: List<MediaGroup> = emptyList()
         val source: Observable<List<MediaGroup>> = Repo.channel(id)
@@ -112,6 +152,53 @@ class ChannelActivity : ThemedActivity() {
         })
     }
 
+    // ------------------------------------------------------------------ tabs
+
+    /** One tab: its list is loaded when the tab is first opened, and kept. */
+    private class Page(val tab: ChannelTab, val group: MediaGroup) {
+        var feed: FeedView? = null
+        var loaded = false
+    }
+
+    internal fun showTabs(list: List<Pair<ChannelTab, MediaGroup>>) {
+        uploadsLabel.visibility = View.GONE
+        pages = list.map { Page(it.first, it.second) }
+        val first = pages.firstOrNull { it.tab.key == wantedTab } ?: pages.first()
+        tabs.removeAllTabs()
+        for (p in pages) tabs.addTab(tabs.newTab().setText(p.tab.label).setTag(p), false)
+        tabs.visibility = View.VISIBLE
+        tabs.getTabAt(pages.indexOf(first))!!.select()
+    }
+
+    private fun openTab(p: Page) {
+        wantedTab = p.tab.key
+        action?.dispose() // a tab left while it was loading starts over when it is opened again
+        if (p.feed == null) {
+            // The first tab takes over the view that showed the loading state.
+            val view = if (pages.all { it.feed == null }) feed else FeedView(this).also { feedBox.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
+            view.titleOnlyFilters = true
+            view.holdsPlaylists = p.tab.hasPlaylists
+            p.feed = view
+        }
+        for (o in pages) o.feed?.visibility = if (o === p) View.VISIBLE else View.GONE
+        feed = p.feed!!
+        if (!p.loaded) loadTab(p)
+    }
+
+    private fun loadTab(p: Page) {
+        val view = p.feed ?: return
+        if (!p.group.mediaItems.isNullOrEmpty()) { showPage(p, p.group); return }
+        view.showLoading()
+        action = Repo.channelTab(p.group).subscribe({ showPage(p, it) }, { e -> view.showError(e.message) { loadTab(p) } })
+    }
+
+    private fun showPage(p: Page, g: MediaGroup) {
+        p.loaded = true
+        p.feed?.showGroups(listOf(g), sections = false)
+    }
+
+    private fun feeds(): List<FeedView> = pages.mapNotNull { it.feed }.ifEmpty { listOf(feed) }
+
     /** Opens the first video and puts the others at the front of the queue. */
     private fun playAll() {
         val g = playlist ?: return
@@ -126,19 +213,24 @@ class ChannelActivity : ThemedActivity() {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig); feed.updateSpan()
+        super.onConfigurationChanged(newConfig); feeds().forEach { it.updateSpan() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("tab", wantedTab)
     }
 
     override fun onResume() {
         super.onResume()
-        if (!recreating && filtersSeen != Filters.version) { filtersSeen = Filters.version; feed.reapplyFilters() }
+        if (!recreating && filtersSeen != Filters.version) { filtersSeen = Filters.version; feeds().forEach { it.reapplyFilters() } }
     }
 
     override fun onStart() { super.onStart(); mini.onStart() }
 
     override fun onStop() { mini.onStop(); super.onStop() }
 
-    override fun onDestroy() { action?.dispose(); playAllAction?.dispose(); feed.dispose(); super.onDestroy() }
+    override fun onDestroy() { action?.dispose(); playAllAction?.dispose(); feeds().forEach { it.dispose() }; super.onDestroy() }
 
     companion object {
         private const val MAX_PLAY_ALL = 200
@@ -146,5 +238,6 @@ class ChannelActivity : ThemedActivity() {
         const val EXTRA_NAME = "name"
         const val EXTRA_AVATAR = "avatar"
         const val EXTRA_PLAYLIST = "playlist"
+        const val EXTRA_SHARE_LINK = "share_link"
     }
 }
