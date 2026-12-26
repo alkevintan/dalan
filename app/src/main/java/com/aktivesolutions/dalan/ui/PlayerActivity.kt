@@ -1,7 +1,6 @@
 package com.aktivesolutions.dalan.ui
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -16,22 +15,24 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.OrientationEventListener
+import android.view.ContextThemeWrapper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.content.ContextCompat
+import com.google.android.material.R as MR
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.slider.Slider
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.player.PlaybackController
@@ -60,21 +61,32 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var root: LinearLayout
+    /** Video, with the info list below it. The related videos join that list, or get [relatedList] in the split layout. */
+    private lateinit var mainColumn: LinearLayout
     private lateinit var playerFrame: FrameLayout
     private lateinit var playerView: PlayerView
-    private lateinit var spinner: ProgressBar
+    private lateinit var spinner: View
+    private lateinit var statusBox: LinearLayout
+    private lateinit var statusIcon: View
     private lateinit var statusText: TextView
     private lateinit var retryButton: Button
     private lateinit var controls: LinearLayout
-    private lateinit var seek: SeekBar
-    private lateinit var timeText: TextView
-    private lateinit var playPause: ImageButton
+    private lateinit var titleStrip: LinearLayout
+    private lateinit var stripTitle: TextView
+    private lateinit var seek: SeekSlider
+    private lateinit var positionText: TextView
+    private lateinit var durationText: TextView
+    private lateinit var playPause: MaterialButton
     private lateinit var qualityBtn: Button
-    private lateinit var ccBtn: ImageButton
+    private lateinit var ccBtn: MaterialButton
     private lateinit var speedBtn: Button
-    private lateinit var fullscreenBtn: ImageButton
+    private lateinit var fullscreenBtn: MaterialButton
     private lateinit var infoList: RecyclerView
-    private val infoAdapter = InfoAdapter()
+    private lateinit var relatedList: RecyclerView
+    private var split = false
+    private val infoAdapter = PanelAdapter(relatedOnly = false)
+    private val relatedAdapter = PanelAdapter(relatedOnly = true)
+    private val panel = Panel()
 
     private var fullscreen = true
     /** Landscape was forced by the fullscreen button from portrait (lock kept until the device is physically landscape). */
@@ -124,7 +136,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             pendingIntent?.let { if (!(restored && c.videoId != null)) handleIntent(it) }
             pendingIntent = null
             c.metadata?.let { showMetadata(it) }
-            if (c.metadata == null && (c.metadataFailed || c.formatInfo != null)) infoAdapter.failed()
+            if (c.metadata == null && (c.metadataFailed || c.formatInfo != null)) panel.failed()
             c.lastError?.let { onError(it, true) }
         }
 
@@ -186,7 +198,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             // Re-start the service: onNewIntent reuses this activity without onCreate, and the session may have
             // been closed meanwhile (mini player / notification), which leaves it only bound (and marked closed).
             startService(Intent(this, PlaybackService::class.java))
-            if (parsed.videoId != c.videoId) infoAdapter.reset()
+            hint = Hint(parsed.videoId, intent.getStringExtra(EXTRA_TITLE), intent.getStringExtra(EXTRA_AUTHOR))
+            if (parsed.videoId != c.videoId) panel.reset(parsed.videoId)
             c.open(parsed.videoId, parsed.startSeconds)
         } else if (c.videoId == null) {
             // Nothing to show (e.g. notification tapped after the service died, or a bad link).
@@ -200,7 +213,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         super.onResume()
         resumed = true
         updateOrientationListener()
-        if (filtersSeen != Filters.version) { filtersSeen = Filters.version; infoAdapter.refilter() }
+        if (filtersSeen != Filters.version) { filtersSeen = Filters.version; panel.refilter() }
     }
 
     override fun onPause() {
@@ -220,7 +233,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     }
 
     // A background change (AI slop list loaded, a related channel turned out to be listed): re-filter now.
-    private val filtersChanged: () -> Unit = { filtersSeen = Filters.version; infoAdapter.refilter() }
+    private val filtersChanged: () -> Unit = { filtersSeen = Filters.version; panel.refilter() }
 
     override fun onStop() {
         Filters.removeListener(filtersChanged)
@@ -256,11 +269,17 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     override fun restyle(): Boolean {
         setTheme(Themes.themeRes(Themes.isDark(this), true))
         infoList.setBackgroundColor(themeColor(R.attr.dalanBg))
-        infoList.adapter = infoAdapter // new adapter attach recycles the holders, so they are rebuilt with the new colours
+        relatedList.setBackgroundColor(themeColor(MR.attr.colorSurfaceContainerLow))
+        infoList.adapter = infoAdapter // a new adapter attach recycles the holders, so they are rebuilt with the new colours
+        relatedList.adapter = relatedAdapter
+        infoList.recycledViewPool.clear(); relatedList.recycledViewPool.clear()
         return true
     }
 
     // ------------------------------------------------------------------ UI construction
+
+    /** The controls always sit on a dark scrim over the video, so they use the dark theme's colours in both themes. */
+    private val dark by lazy { ContextThemeWrapper(this, R.style.Theme_Dalan_Player_Dark) }
 
     private fun buildUi() {
         root = LinearLayout(this)
@@ -275,121 +294,176 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         // PlayerView ignores touches when useController=false, so the frame (its parent) handles taps.
         playerFrame.setOnClickListener { toggleControls() }
 
-        spinner = ProgressBar(this)
-        spinner.indeterminateTintList = ColorStateList.valueOf(resources.getColor(R.color.launcher_tan))
+        spinner = inflate(dark, R.layout.loading_contained, playerFrame)
+        spinner.contentDescription = getString(R.string.buffering)
         playerFrame.addView(spinner, FrameLayout.LayoutParams(dp(this, 48), dp(this, 48), Gravity.CENTER))
-        statusText = TextView(this).apply {
-            setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(dp(context, 24), 0, dp(context, 24), 0); visibility = View.GONE
-        }
-        retryButton = Button(this).apply { setText(R.string.retry); setStartGlyph(R.drawable.ic_refresh); visibility = View.GONE; setOnClickListener { controller?.retry() } }
-        val statusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        statusBox.addView(statusText); statusBox.addView(retryButton)
+        statusText = text(this, 16f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(dp(context, 24), 0, dp(context, 24), dp(context, 8)) }
+        retryButton = tonalButton(dark, getString(R.string.retry), R.drawable.ic_refresh) { controller?.retry() }.apply { visibility = View.GONE }
+        statusBox = column(this).apply { gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE }
+        statusIcon = ImageView(this).apply { setImageResource(R.drawable.ic_error) }
+        statusBox.addView(statusIcon, LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)).apply { bottomMargin = dp(this@PlayerActivity, 8) })
+        statusBox.addView(statusText); statusBox.addView(retryButton, LinearLayout.LayoutParams(-2, dp(this, 48)))
         playerFrame.addView(statusBox, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        controls = LinearLayout(this)
+        titleStrip = row(this)
+        titleStrip.isClickable = true
+        titleStrip.setBackgroundColor(resources.getColor(R.color.controls_scrim))
+        titleStrip.setPadding(dp(this, 16), dp(this, 4), dp(this, 24), dp(this, 4))
+        titleStrip.addView(iconButton(dark, R.drawable.ic_arrow_back, R.string.back, Color.WHITE) { finish() }, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
+        stripTitle = text(this, 18f, Color.WHITE).apply { oneLine() }
+        titleStrip.addView(stripTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(this@PlayerActivity, 8) })
+        titleStrip.visibility = View.GONE
+        playerFrame.addView(titleStrip, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        controls = column(this)
         controls.isClickable = true // swallow taps on the bar so they don't toggle (hide) it
-        controls.orientation = LinearLayout.VERTICAL
         controls.setBackgroundColor(resources.getColor(R.color.controls_scrim))
-        controls.setPadding(dp(this, 8), dp(this, 4), dp(this, 8), dp(this, 4))
-        val seekRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        seek = SeekBar(this)
-        // Controls always sit on a dark scrim over the video, so they use fixed brand / white colours in both themes.
-        seek.progressTintList = ColorStateList.valueOf(resources.getColor(R.color.launcher_tan))
-        seek.thumbTintList = ColorStateList.valueOf(resources.getColor(R.color.launcher_tan))
-        seek.secondaryProgressTintList = ColorStateList.valueOf(0x99FFFFFF.toInt())
-        seek.progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
-        timeText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f; setPadding(dp(context, 8), 0, 0, 0) }
-        seekRow.addView(seek, LinearLayout.LayoutParams(0, -2, 1f))
-        seekRow.addView(timeText)
-        val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val back10 = iconButton(R.drawable.ic_replay_10, R.string.cd_replay_10) { seekBy(-10_000) }
-        playPause = iconButton(R.drawable.ic_pause, R.string.play_pause) { togglePlay() }
-        val fwd10 = iconButton(R.drawable.ic_forward_10, R.string.cd_forward_10) { seekBy(10_000) }
-        qualityBtn = textButton("") { showQualityDialog() }
-        qualityBtn.setStartGlyph(R.drawable.ic_hd, Color.WHITE)
+        val seekRow = row(this)
+        seekRow.setPadding(dp(this, 8), 0, dp(this, 8), 0)
+        seek = SeekSlider(dark)
+        seek.contentDescription = getString(R.string.seek_bar)
+        seek.trackInactiveTintList = ColorStateList.valueOf(0x4DFFFFFF)
+        seek.setBufferColor(0x66FFFFFF)
+        seek.onStep = { seekBy(it * 10_000L); scheduleHide() }
+        positionText = timeView()
+        durationText = timeView()
+        seekRow.addView(positionText, LinearLayout.LayoutParams(-2, -2))
+        seekRow.addView(seek, LinearLayout.LayoutParams(0, dp(this, 48), 1f))
+        seekRow.addView(durationText, LinearLayout.LayoutParams(-2, -2))
+        val buttons = row(this)
+        val back10 = control(R.drawable.ic_replay_10, R.string.cd_replay_10) { seekBy(-10_000) }
+        playPause = MaterialButton(dark, null, MR.attr.materialIconButtonFilledStyle).apply {
+            setIconResource(R.drawable.ic_pause)
+            iconSize = dp(context, 24)
+            contentDescription = getString(R.string.play_pause)
+            strokeWidth = dp(context, 3)
+            strokeColor = ContextCompat.getColorStateList(context, R.color.focus_stroke)
+            setOnClickListener { togglePlay(); scheduleHide() }
+        }
+        val fwd10 = control(R.drawable.ic_forward_10, R.string.cd_forward_10) { seekBy(10_000) }
+        qualityBtn = label("") { showQualityDialog() }
         qualityBtn.contentDescription = getString(R.string.cd_quality)
-        ccBtn = iconButton(R.drawable.ic_cc_off, R.string.cd_captions) { showCaptionDialog() }
-        speedBtn = textButton("1×") { showSpeedDialog() }
+        ccBtn = control(R.drawable.ic_cc_off, R.string.cd_captions) { showCaptionDialog() }
+        speedBtn = label("1×") { showSpeedDialog() }
         speedBtn.contentDescription = getString(R.string.cd_speed)
-        fullscreenBtn = iconButton(R.drawable.ic_fullscreen, R.string.cd_fullscreen) { toggleFullscreen() }
-        val box = LinearLayout.LayoutParams(dp(this, 48), dp(this, 48))
-        buttons.addView(back10, box)
-        buttons.addView(playPause, LinearLayout.LayoutParams(dp(this, 56), dp(this, 48)))
-        buttons.addView(fwd10, LinearLayout.LayoutParams(box))
+        fullscreenBtn = control(R.drawable.ic_fullscreen, R.string.cd_fullscreen) { toggleFullscreen() }
+        // 48dp targets; the smallest phones (320dp) cannot fit seven of them.
+        val compact = widthClass == WidthClass.COMPACT && !isLandscape
+        val box = dp(this, if (resources.configuration.screenWidthDp < 352) 42 else 48)
+        val big = dp(this, if (compact) 48 else 56)
+        val gap = if (compact) 0 else dp(this, 8)
+        buttons.addView(back10, LinearLayout.LayoutParams(box, dp(this, 48)))
+        buttons.addView(playPause, LinearLayout.LayoutParams(big, big).apply { leftMargin = gap; rightMargin = gap })
+        buttons.addView(fwd10, LinearLayout.LayoutParams(box, dp(this, 48)))
         buttons.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        buttons.addView(qualityBtn, LinearLayout.LayoutParams(-2, dp(this, 48))); buttons.addView(ccBtn, LinearLayout.LayoutParams(box))
-        buttons.addView(speedBtn, LinearLayout.LayoutParams(-2, dp(this, 48)))
-        buttons.addView(fullscreenBtn, LinearLayout.LayoutParams(box))
-        controls.addView(seekRow); controls.addView(buttons)
+        buttons.addView(qualityBtn, LinearLayout.LayoutParams(-2, dp(this, 48)))
+        buttons.addView(ccBtn, LinearLayout.LayoutParams(box, dp(this, 48)).apply { leftMargin = gap })
+        buttons.addView(speedBtn, LinearLayout.LayoutParams(-2, dp(this, 48)).apply { leftMargin = gap })
+        buttons.addView(fullscreenBtn, LinearLayout.LayoutParams(box, dp(this, 48)).apply { leftMargin = gap })
+        controls.addView(seekRow, LinearLayout.LayoutParams(-1, -2)); controls.addView(buttons, LinearLayout.LayoutParams(-1, -2))
         playerFrame.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) timeText.text = timeLabel(progress.toLong(), seek.max.toLong())
-            }
-            override fun onStartTrackingTouch(s: SeekBar) { dragging = true; handler.removeCallbacks(hideControls) }
-            override fun onStopTrackingTouch(s: SeekBar) {
+        seek.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) positionText.text = clock(value.toLong())
+            // Accessibility actions change the value without a touch: there is no release to wait for.
+            if (fromUser && !dragging) service?.player?.seekTo(value.toLong())
+        }
+        seek.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(s: Slider) { dragging = true; handler.removeCallbacks(hideControls) }
+            override fun onStopTrackingTouch(s: Slider) {
                 dragging = false
-                service?.player?.seekTo(s.progress.toLong())
+                if (seek.hasDuration) service?.player?.seekTo(s.value.toLong())
                 scheduleHide()
             }
         })
 
-        infoList = RecyclerView(this)
-        infoList.setBackgroundColor(themeColor(R.attr.dalanBg))
-        infoList.layoutManager = LinearLayoutManager(this)
-        infoList.adapter = infoAdapter
-        infoList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+        infoList = panelList(infoAdapter, themeColor(R.attr.dalanBg))
+        relatedList = panelList(relatedAdapter, themeColor(MR.attr.colorSurfaceContainerLow))
+
+        mainColumn = column(this)
+        mainColumn.addView(playerFrame)
+        mainColumn.addView(infoList)
+        root.addView(mainColumn)
+        root.addView(relatedList)
+        setContentView(root)
+    }
+
+    private fun panelList(a: PanelAdapter, color: Int) = RecyclerView(this).apply {
+        setBackgroundColor(color)
+        layoutManager = GridLayoutManager(this@PlayerActivity, 1)
+        adapter = a
+        clipToPadding = false
+        addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
                 ImageLoader.setPaused(newState == RecyclerView.SCROLL_STATE_SETTLING)
             }
         })
-
-        root.addView(playerFrame)
-        root.addView(infoList)
-        setContentView(root)
     }
 
-    private fun textButton(label: String, onClick: () -> Unit) = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-        text = label; setTextColor(Color.WHITE); textSize = 14f; minWidth = 0; minimumWidth = 0
-        setBackgroundResource(R.drawable.ripple_white)
-        setPadding(dp(context, 10), 0, dp(context, 10), 0)
-        setOnClickListener { onClick(); scheduleHide() }
+    private fun timeView() = text(this, 12f, Color.WHITE, medium = true).apply { text = clock(0); gravity = Gravity.CENTER; fontFeatureSettings = "tnum" }
+
+    private fun label(label: String, onClick: () -> Unit) = textButton(dark, label) { onClick(); scheduleHide() }.apply {
+        setTextColor(Color.WHITE); textSize = 14f; minWidth = dp(context, 48); minimumWidth = minWidth; oneLine()
+        setPadding(dp(context, 6), 0, dp(context, 6), 0)
     }
 
-    /** 48dp borderless glyph button for the player controls (glyphs are white vectors). */
-    private fun iconButton(icon: Int, desc: Int, onClick: () -> Unit) = ImageButton(this).apply {
-        setImageResource(icon)
-        setBackgroundResource(R.drawable.ripple_white)
-        contentDescription = getString(desc)
-        setOnClickListener { onClick(); scheduleHide() }
-    }
+    private fun control(icon: Int, desc: Int, onClick: () -> Unit) = iconButton(dark, icon, desc, Color.WHITE) { onClick(); scheduleHide() }
 
-    /** Arranges the player and the info pane for the current orientation / fullscreen state. */
-    private fun applyLayout() {
-        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val dm = resources.displayMetrics
-        if (landscape && fullscreen) {
-            root.orientation = LinearLayout.HORIZONTAL
-            playerFrame.layoutParams = LinearLayout.LayoutParams(-1, -1)
-            infoList.visibility = View.GONE
-            applyImmersive(true)
-        } else if (landscape) {
-            root.orientation = LinearLayout.HORIZONTAL
-            playerFrame.layoutParams = LinearLayout.LayoutParams(0, -1, 65f)
-            infoList.layoutParams = LinearLayout.LayoutParams(0, -1, 35f)
-            infoList.visibility = View.VISIBLE
-            applyImmersive(false)
-        } else {
-            root.orientation = LinearLayout.VERTICAL
-            playerFrame.layoutParams = LinearLayout.LayoutParams(-1, dm.widthPixels * 9 / 16)
-            infoList.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            infoList.visibility = View.VISIBLE
-            applyImmersive(false)
+    /** Remotes and keyboards: any direction key brings hidden controls back, with the focus on play / pause. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val dpad = event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+        if (dpad && !controlsVisible && (infoList.visibility != View.VISIBLE || playerFrame.isFocused || currentFocus == null)) {
+            if (event.action == KeyEvent.ACTION_DOWN) { setControlsVisible(true); playPause.requestFocus() }
+            return true
         }
-        val exit = landscape && fullscreen
-        fullscreenBtn.setImageResource(if (exit) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
-        fullscreenBtn.contentDescription = getString(if (exit) R.string.cd_exit_fullscreen else R.string.cd_fullscreen)
+        if (dpad && controlsVisible) scheduleHide()
+        return super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * Arranges the player and the info for the window size and fullscreen state: fullscreen video; video and info with a
+     * related pane beside them (wide or landscape windows); or everything in one column.
+     */
+    private fun applyLayout() {
+        val cfg = resources.configuration
+        val w = dp(this, cfg.screenWidthDp)
+        val full = isLandscape && fullscreen
+        split = isLandscape && !full
+        if (full) {
+            mainColumn.layoutParams = LinearLayout.LayoutParams(-1, -1)
+            playerFrame.layoutParams = LinearLayout.LayoutParams(-1, -1)
+        } else {
+            val pane = if (!split) 0 else if (cfg.screenWidthDp >= 840) dp(this, 360) else w * 2 / 5
+            mainColumn.layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            playerFrame.layoutParams = LinearLayout.LayoutParams(-1, (w - pane) * 9 / 16)
+            relatedList.layoutParams = LinearLayout.LayoutParams(pane, -1)
+            infoList.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            // Related videos: two columns under the video on medium windows, one everywhere else.
+            val cols = if (!split && widthClass != WidthClass.COMPACT) 2 else 1
+            (infoList.layoutManager as GridLayoutManager).apply {
+                spanCount = cols
+                spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                    override fun getSpanSize(position: Int) = if (infoAdapter.getItemViewType(position) == TYPE_VIDEO) 1 else cols
+                }
+            }
+            infoList.setPadding(edgeMargin - dp(this, 8), 0, edgeMargin - dp(this, 8), dp(this, 8))
+            relatedList.setPadding(dp(this, 8), 0, dp(this, 8), dp(this, 8))
+        }
+        infoList.visibility = if (full) View.GONE else View.VISIBLE
+        relatedList.visibility = if (split) View.VISIBLE else View.GONE
+        titleStrip.visibility = if (full && controlsVisible) View.VISIBLE else View.GONE
+        val side = dp(this, if (full) 16 else 8)
+        controls.setPadding(side, dp(this, 4), side, dp(this, 8))
+        // In a small player the bar covers the middle: centre the spinner and errors in what is left above it.
+        val frameH = if (full) dp(this, cfg.screenHeightDp) else playerFrame.layoutParams.height
+        val small = frameH < dp(this, 300)
+        for (v in listOf(spinner, statusBox)) v.layoutParams = (v.layoutParams as FrameLayout.LayoutParams).apply { bottomMargin = if (small) dp(this@PlayerActivity, 112) / 2 else 0 }
+        statusIcon.visibility = if (small) View.GONE else View.VISIBLE
+        statusText.maxLines = if (small) 2 else 6
+        applyImmersive(full)
+        panel.changed()
+        fullscreenBtn.setIconResource(if (full) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
+        fullscreenBtn.contentDescription = getString(if (full) R.string.cd_exit_fullscreen else R.string.cd_fullscreen)
         root.requestLayout()
     }
 
@@ -448,6 +522,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private fun setControlsVisible(v: Boolean) {
         controlsVisible = v
         controls.visibility = if (v) View.VISIBLE else View.GONE
+        titleStrip.visibility = if (v && isLandscape && fullscreen) View.VISIBLE else View.GONE
         handler.removeCallbacks(hideControls)
         if (v) scheduleHide()
     }
@@ -491,7 +566,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         updateKeepScreenOn()
         val p = service?.player ?: return
         val playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE
-        playPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        playPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         spinner.visibility = if (p.playbackState == Player.STATE_BUFFERING ||
             (p.playbackState == Player.STATE_IDLE && controller?.lastError == null && controller?.videoId != null)) View.VISIBLE else View.GONE
         if (playing) scheduleHide() else { handler.removeCallbacks(hideControls); if (!controlsVisible) setControlsVisible(true) }
@@ -502,35 +577,24 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private fun updateQualityLabel() {
         val c = controller ?: return
         val h = c.chosenHeight()
-        val label = if (h != null) "${h}p" else if (c.currentHeight() > 0) "${getString(R.string.auto)}·${c.currentHeight()}p" else null
+        val shown = h ?: c.currentHeight().takeIf { it > 0 }
+        val label = if (h != null) "${h}p" else if (shown != null) "${getString(R.string.auto)}, ${shown}p" else null
         qualityBtn.contentDescription = if (label != null) "${getString(R.string.cd_quality)}, $label" else getString(R.string.cd_quality)
-        if (label != null) {
-            qualityBtn.text = label
-            qualityBtn.setCompoundDrawablesRelative(null, null, null, null)
-        } else {
-            qualityBtn.text = ""
-            qualityBtn.setStartGlyph(R.drawable.ic_hd, Color.WHITE)
-        }
-        ccBtn.setImageResource(if (c.chosenCaption != null) R.drawable.ic_cc_on else R.drawable.ic_cc_off)
+        qualityBtn.text = if (shown != null) "${shown}p" else getString(R.string.auto)
+        ccBtn.setIconResource(if (c.chosenCaption != null) R.drawable.ic_cc_on else R.drawable.ic_cc_off)
     }
 
     private fun updateProgress() {
         val p = service?.player ?: return
         if (dragging) return
         val dur = p.duration
-        if (dur == C.TIME_UNSET || dur <= 0) {
-            seek.max = 0; seek.progress = 0; seek.secondaryProgress = 0
-            timeText.text = timeLabel(p.currentPosition, 0)
-            return
-        }
-        seek.max = dur.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        seek.progress = p.currentPosition.coerceIn(0, dur).toInt()
-        seek.secondaryProgress = p.bufferedPosition.coerceIn(0, dur).toInt() // buffered position
-        timeText.text = timeLabel(p.currentPosition, dur)
+        val known = dur != C.TIME_UNSET && dur > 0
+        seek.setTimes(p.currentPosition.coerceAtLeast(0), p.bufferedPosition, if (known) dur else 0)
+        positionText.text = clock(p.currentPosition)
+        durationText.text = if (known) clock(dur) else ""
     }
 
-    private fun timeLabel(pos: Long, dur: Long) =
-        if (dur > 0) "${formatDuration(pos).ifEmpty { "0:00" }} / ${formatDuration(dur)}" else formatDuration(pos).ifEmpty { "0:00" }
+    private fun clock(ms: Long) = formatDuration(ms).ifEmpty { "0:00" }
 
     private fun trimSpeed(s: Float) = if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()
 
@@ -542,20 +606,18 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         val labels = ArrayList<String>().apply { add(if (c.currentHeight() > 0) "${getString(R.string.auto)} (${c.currentHeight()}p)" else getString(R.string.auto)); heights.forEach { add("${it}p") } }
         val chosen = c.chosenHeight()
         val checked = if (chosen == null) 0 else (heights.indexOf(chosen) + 1).coerceAtLeast(0)
-        AlertDialog.Builder(this).setTitle(R.string.quality)
-            .setSingleChoiceItems(labels.toTypedArray(), checked) { d, which ->
-                c.setQuality(if (which == 0) null else heights[which - 1]); d.dismiss(); updateQualityLabel()
-            }.show()
+        Sheets.choose(this, R.string.quality, labels, checked) { which ->
+            c.setQuality(if (which == 0) null else heights[which - 1]); updateQualityLabel()
+        }
     }
 
     private fun showSpeedDialog() {
         val c = controller ?: return
         val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-        val labels = speeds.map { "${trimSpeed(it)}×" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle(R.string.speed)
-            .setSingleChoiceItems(labels, speeds.toList().indexOf(c.speed).coerceAtLeast(0)) { d, which ->
-                c.setSpeed(speeds[which]); d.dismiss(); updatePlayState()
-            }.show()
+        val labels = speeds.map { "${trimSpeed(it)}×" }
+        Sheets.choose(this, R.string.speed, labels, speeds.toList().indexOf(c.speed)) { which ->
+            c.setSpeed(speeds[which]); updatePlayState()
+        }
     }
 
     private fun showCaptionDialog() {
@@ -567,67 +629,82 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             tracks.forEach { add((it.name ?: it.languageCode ?: "?") + if (it.type == "asr") " (auto)" else "") }
         }
         val checked = c.chosenCaption?.let { cc -> tracks.indexOfFirst { it.vssId == cc.vssId } + 1 } ?: 0
-        AlertDialog.Builder(this).setTitle(R.string.captions)
-            .setSingleChoiceItems(labels.toTypedArray(), checked.coerceAtLeast(0)) { d, which ->
-                c.setCaption(if (which == 0) null else tracks[which - 1]); d.dismiss(); updateQualityLabel()
-            }.show()
+        Sheets.choose(this, R.string.captions, labels, checked.coerceAtLeast(0)) { which ->
+            c.setCaption(if (which == 0) null else tracks[which - 1]); updateQualityLabel()
+        }
     }
 
     // ------------------------------------------------------------------ PlaybackController.Listener
 
     override fun onVideoOpened(videoId: String) {
         // Keep the activity's intent in step with what is playing (autoplay-next, related taps), so re-handling it is harmless.
-        setIntent(Intent(this, PlayerActivity::class.java).putExtra(EXTRA_VIDEO_ID, videoId))
-        infoAdapter.reset()
-        statusText.visibility = View.GONE; retryButton.visibility = View.GONE
+        panel.reset(videoId)
+        setIntent(Intent(this, PlayerActivity::class.java).putExtra(EXTRA_VIDEO_ID, videoId)
+            .putExtra(EXTRA_TITLE, hint?.title).putExtra(EXTRA_AUTHOR, hint?.author))
+        statusBox.visibility = View.GONE; retryButton.visibility = View.GONE
         updatePlayState()
     }
 
     override fun onMetadata(metadata: MediaItemMetadata) = showMetadata(metadata)
 
     private fun showMetadata(m: MediaItemMetadata) {
-        infoAdapter.setMetadata(m)
+        panel.setMetadata(m)
     }
 
     override fun onError(message: String, retryable: Boolean) {
         statusText.text = message
-        statusText.visibility = View.VISIBLE
+        statusBox.visibility = View.VISIBLE
         retryButton.visibility = if (retryable) View.VISIBLE else View.GONE
         spinner.visibility = View.GONE
-        infoAdapter.failed()
+        panel.failed()
         setControlsVisible(true)
         updateKeepScreenOn()
     }
 
     override fun onErrorCleared() {
-        statusText.visibility = View.GONE; retryButton.visibility = View.GONE
+        statusBox.visibility = View.GONE; retryButton.visibility = View.GONE
         updateKeepScreenOn()
     }
 
     override fun onTracksChanged() = updateQualityLabel()
 
-    override fun onMetadataFailed() = infoAdapter.failed()
+    override fun onMetadataFailed() = panel.failed()
 
     // ------------------------------------------------------------------ info + related list
 
-    private inner class InfoAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-        private var meta: MediaItemMetadata? = null
+    /** What is known about a video before it has loaded: from the tapped card, or the related list for autoplay. */
+    private class Hint(val videoId: String, val title: String?, val author: String?)
+    private var hint: Hint? = null
+
+    /** The data behind the info and related lists. */
+    private inner class Panel {
+        var meta: MediaItemMetadata? = null
         private var rawRelated: List<MediaItem> = emptyList()
-        private var related: List<MediaItem> = emptyList()
+        var related: List<MediaItem> = emptyList()
+            private set
         private val dismissed = ArrayList<MediaItem>()
-        private var descExpanded = false
+        var descExpanded = false
 
-        /** True from opening a video until its metadata (or an error) arrives: the panel shows a skeleton. */
-        private var loading = true
+        val title get() = meta?.title ?: controller?.formatInfo?.title ?: hint?.title ?: ""
+        val author get() = meta?.author ?: controller?.formatInfo?.author ?: hint?.author ?: ""
+        val channelId get() = meta?.channelId ?: controller?.formatInfo?.channelId
 
-        fun reset() { meta = null; rawRelated = emptyList(); related = emptyList(); dismissed.clear(); descExpanded = false; loading = true; notifyDataSetChanged() }
+        fun changed() {
+            stripTitle.text = title
+            infoAdapter.notifyDataSetChanged(); relatedAdapter.notifyDataSetChanged()
+        }
 
-        /** The video failed to load: stop pretending metadata is coming and show what is known. */
-        fun failed() { if (loading) { loading = false; notifyDataSetChanged() } }
+        fun reset(videoId: String) {
+            if (hint?.videoId != videoId) hint = rawRelated.firstOrNull { it.videoId == videoId }?.let { Hint(videoId, it.title, it.author) }
+            meta = null; rawRelated = emptyList(); related = emptyList(); dismissed.clear(); descExpanded = false
+            changed()
+        }
+
+        /** The video failed to load, or its metadata did: show what is known. */
+        fun failed() = changed()
 
         fun setMetadata(m: MediaItemMetadata) {
             meta = m
-            loading = false
             rawRelated = m.suggestions.orEmpty().flatMap { it.mediaItems.orEmpty() }.filter { !it.videoId.isNullOrEmpty() }
             refilter()
         }
@@ -635,49 +712,61 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         /** Hides related videos the content filters (or "Not interested") remove. */
         fun refilter() {
             related = Filters.filter(rawRelated).let { l -> if (dismissed.isEmpty()) l else l.filter { x -> dismissed.none { it === x } } }
-            notifyDataSetChanged()
+            changed()
         }
 
-        override fun getItemCount() = if (loading) 1 else 1 + related.size
-        override fun getItemViewType(position: Int) = if (loading) 2 else if (position == 0) 0 else 1
+        fun dismiss(item: MediaItem) { dismissed.add(item); item.videoId?.let { v -> controller?.skipForAutoplay(v) }; refilter() }
+    }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
-            if (viewType == 2) SkeletonHolder(Skeleton.pulse(parent.context, Skeleton.playerInfo(parent.context)).also {
-                it.layoutParams = RecyclerView.LayoutParams(-1, -2)
-            })
-            else if (viewType == 0) HeaderHolder(buildHeader(parent.context))
-            else RelatedHolder(LayoutInflater.from(parent.context).inflate(R.layout.item_related, parent, false).also {
-                it.layoutParams = RecyclerView.LayoutParams(-1, -2)
-            })
+    /** Rows: the info header (not when [relatedOnly]), then the "Related videos" label and the videos. */
+    private inner class PanelAdapter(private val relatedOnly: Boolean) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private val headers get() = if (relatedOnly) 0 else 1
+        private val showRelated get() = panel.related.isNotEmpty() && relatedOnly == split
+
+        override fun getItemCount() = headers + if (showRelated) 1 + panel.related.size else 0
+        override fun getItemViewType(position: Int) = if (position < headers) TYPE_HEADER else if (position == headers) TYPE_LABEL else TYPE_VIDEO
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = when (viewType) {
+            TYPE_HEADER -> HeaderHolder(buildHeader())
+            TYPE_LABEL -> object : RecyclerView.ViewHolder(text(this@PlayerActivity, 16f, medium = true).apply {
+                setText(R.string.related)
+                setPadding(dp(context, 8), dp(context, 12), dp(context, 8), dp(context, 8))
+                layoutParams = RecyclerView.LayoutParams(-1, -2)
+            }) {}
+            else -> rowHolder(parent, if (split || widthClass == WidthClass.COMPACT) 144 else 160, 8)
+        }
 
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
-            if (h is HeaderHolder) bindHeader(h) else if (h is RelatedHolder) {
-                val item = related[position - 1]
-                h.title.text = item.title
-                h.sub.text = item.secondTitle?.toString().takeUnless { it.isNullOrBlank() } ?: item.author ?: ""
-                val badge = if (item.isLive) "LIVE" else item.badgeText?.takeIf { it.isNotBlank() } ?: formatDuration(item.durationMs)
-                h.badge.text = badge
-                h.badge.visibility = if (badge.isEmpty()) View.GONE else View.VISIBLE
-                ImageLoader.load(h.thumb, item.cardImageUrl, 160, 90)
-                h.itemView.setOnClickListener { item.videoId?.let { id -> Nav.openVideo(this@PlayerActivity, id) } }
-                h.itemView.setOnLongClickListener {
-                    FilterUi.showItemMenu(this@PlayerActivity, item, { refilter() }, { dismissed.add(it); it.videoId?.let { v -> controller?.skipForAutoplay(v) }; refilter() })
-                    true
-                }
+            if (h is HeaderHolder) { bindHeader(h); return }
+            if (h !is CardHolder) return
+            val item = panel.related[position - headers - 1]
+            h.bind(item, dp(this@PlayerActivity, 160))
+            h.itemView.setOnClickListener { item.videoId?.let { id -> Nav.openVideo(this@PlayerActivity, id, item.title, item.author) } }
+            h.itemView.setOnLongClickListener {
+                FilterUi.showItemMenu(this@PlayerActivity, item, { panel.refilter() }, { panel.dismiss(it) })
+                true
             }
         }
 
-        override fun onViewRecycled(h: RecyclerView.ViewHolder) { if (h is RelatedHolder) ImageLoader.cancel(h.thumb) }
+        override fun onViewRecycled(h: RecyclerView.ViewHolder) { if (h is CardHolder) ImageLoader.cancel(h.thumb) }
 
         private fun bindHeader(h: HeaderHolder) {
-            val m = meta
-            val c = controller
-            h.title.text = m?.title ?: c?.formatInfo?.title ?: ""
-            val author = m?.author ?: c?.formatInfo?.author ?: ""
-            h.channel.text = author
-            h.channel.isEnabled = !(m?.channelId ?: c?.formatInfo?.channelId).isNullOrEmpty()
+            val m = panel.meta
+            h.title.text = panel.title
+            val author = panel.author
+            h.name.text = author
+            h.channel.visibility = if (author.isBlank()) View.GONE else View.VISIBLE
+            val clickable = !panel.channelId.isNullOrEmpty()
+            h.channel.isEnabled = clickable
+            h.chevron.visibility = if (clickable) View.VISIBLE else View.INVISIBLE
+            val face = "$author|${m?.authorImageUrl}"
+            if (h.face != face) {
+                h.face = face
+                h.avatarBox.removeAllViews()
+                h.avatarBox.addView(avatar(this@PlayerActivity, m?.authorImageUrl, author, 40))
+            }
             h.channel.setOnClickListener {
-                val id = m?.channelId ?: c?.formatInfo?.channelId ?: return@setOnClickListener
+                val id = panel.channelId ?: return@setOnClickListener
                 startActivity(
                     Intent(this@PlayerActivity, ChannelActivity::class.java)
                         .putExtra(ChannelActivity.EXTRA_CHANNEL_ID, id)
@@ -686,53 +775,59 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
                 )
             }
             h.stats.text = listOfNotNull(m?.viewCount?.takeIf { it.isNotBlank() }, m?.publishedDate?.takeIf { it.isNotBlank() }).joinToString(" · ")
-            val desc = m?.description ?: c?.formatInfo?.description ?: ""
+            h.stats.visibility = if (h.stats.text.isEmpty()) View.GONE else View.VISIBLE
+            val desc = m?.description ?: controller?.formatInfo?.description ?: ""
             h.desc.text = desc
-            h.desc.maxLines = if (descExpanded) Int.MAX_VALUE else 3
-            h.more.text = getString(if (descExpanded) R.string.show_less else R.string.show_more)
-            h.more.visibility = if (desc.length > 120) View.VISIBLE else View.GONE
-            h.more.setOnClickListener { descExpanded = !descExpanded; notifyItemChanged(0) }
-            h.relatedLabel.visibility = if (related.isEmpty()) View.GONE else View.VISIBLE
+            h.desc.visibility = if (desc.isBlank()) View.GONE else View.VISIBLE
+            h.desc.maxLines = if (panel.descExpanded) Int.MAX_VALUE else 3
+            h.more.text = getString(if (panel.descExpanded) R.string.show_less else R.string.show_more)
+            h.more.visibility = if (desc.length > 120 || desc.count { it == '\n' } >= 3) View.VISIBLE else View.GONE
+            h.more.setOnClickListener { panel.descExpanded = !panel.descExpanded; notifyItemChanged(0) }
         }
 
-        private fun buildHeader(ctx: Context): HeaderViews {
-            val box = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 4))
-                layoutParams = RecyclerView.LayoutParams(-1, -2)
-            }
-            val textPrimary = ctx.themeColor(R.attr.dalanTextPrimary)
-            val title = TextView(ctx).apply { setTextColor(textPrimary); textSize = 18f }
-            val channel = Button(ctx, null, android.R.attr.borderlessButtonStyle).apply {
-                setTextColor(ctx.themeColor(R.attr.dalanLink)); gravity = Gravity.START or Gravity.CENTER_VERTICAL; isAllCaps = false; setPadding(0, 0, 0, 0)
-            }
-            val stats = TextView(ctx).apply { setTextColor(ctx.themeColor(R.attr.dalanTextSecondary)); textSize = 12f }
-            val desc = TextView(ctx).apply { setTextColor((textPrimary and 0x00FFFFFF) or 0xDD000000.toInt()); textSize = 13f; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(ctx, 8), 0, 0) }
-            val more = Button(ctx, null, android.R.attr.borderlessButtonStyle).apply { setTextColor(ctx.themeColor(R.attr.dalanAccent)); isAllCaps = false; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0) }
-            val label = TextView(ctx).apply { setText(R.string.related); setTextColor(textPrimary); textSize = 15f; setPadding(0, dp(ctx, 8), 0, dp(ctx, 4)) }
-            box.addView(title); box.addView(channel, LinearLayout.LayoutParams(-2, dp(ctx, 36))); box.addView(stats); box.addView(desc); box.addView(more, LinearLayout.LayoutParams(-2, dp(ctx, 36))); box.addView(label)
-            return HeaderViews(box, title, channel, stats, desc, more, label)
+        private fun buildHeader(): HeaderViews {
+            val c = this@PlayerActivity
+            val secondary = themeColor(R.attr.dalanTextSecondary)
+            val box = column(c)
+            box.setPadding(dp(c, 8), dp(c, 12), dp(c, 8), dp(c, 4))
+            box.layoutParams = RecyclerView.LayoutParams(-1, -2)
+            val title = text(c, 22f)
+            val stats = text(c, 14f, secondary)
+            val channel = row(c).apply { minimumHeight = dp(c, 56); setBackgroundResource(selectableRes()); isFocusable = true; actAsButton() }
+            val avatarBox = FrameLayout(c)
+            val name = text(c, 16f, medium = true).apply { oneLine() }
+            val chevron = ImageView(c).apply { setImageDrawable(glyph(R.drawable.ic_chevron_right, secondary)) }
+            channel.addView(avatarBox, LinearLayout.LayoutParams(dp(c, 40), dp(c, 40)))
+            channel.addView(name, LinearLayout.LayoutParams(-2, -2, 0f).apply { leftMargin = dp(c, 12); rightMargin = dp(c, 12) })
+            channel.addView(chevron, LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)))
+            val desc = text(c, 14f).apply { setLineSpacing(dp(c, 3).toFloat(), 1f); ellipsize = android.text.TextUtils.TruncateAt.END }
+            val more = textButton(c, "") {}.apply { setPadding(0, 0, dp(c, 12), 0); minWidth = 0; minimumWidth = 0; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            box.addView(title)
+            box.addView(stats, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(c, 4) })
+            box.addView(channel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c, 8); bottomMargin = dp(c, 8) })
+            box.addView(desc)
+            box.addView(more, LinearLayout.LayoutParams(-2, dp(c, 48)))
+            return HeaderViews(box, title, stats, channel, avatarBox, name, chevron, desc, more)
         }
     }
 
-    private class SkeletonHolder(v: View) : RecyclerView.ViewHolder(v)
-
-    private class HeaderViews(val root: LinearLayout, val title: TextView, val channel: Button, val stats: TextView, val desc: TextView, val more: Button, val relatedLabel: TextView)
+    private class HeaderViews(val root: View, val title: TextView, val stats: TextView, val channel: View, val avatarBox: FrameLayout,
+                              val name: TextView, val chevron: View, val desc: TextView, val more: Button)
 
     private class HeaderHolder(v: HeaderViews) : RecyclerView.ViewHolder(v.root) {
-        val title = v.title; val channel = v.channel; val stats = v.stats; val desc = v.desc; val more = v.more; val relatedLabel = v.relatedLabel
-    }
-
-    private class RelatedHolder(v: View) : RecyclerView.ViewHolder(v) {
-        val thumb: ImageView = v.findViewById(R.id.thumb)
-        val badge: TextView = v.findViewById(R.id.badge)
-        val title: TextView = v.findViewById(R.id.title)
-        val sub: TextView = v.findViewById(R.id.subtitle)
+        val title = v.title; val stats = v.stats; val channel = v.channel; val avatarBox = v.avatarBox
+        val name = v.name; val chevron = v.chevron; val desc = v.desc; val more = v.more
+        var face: String? = null
     }
 
     companion object {
         const val EXTRA_VIDEO_ID = "video_id"
         const val EXTRA_START_SECONDS = "start_seconds"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_AUTHOR = "author"
+        private const val TYPE_HEADER = 0
+        private const val TYPE_LABEL = 1
+        private const val TYPE_VIDEO = 2
         /** Number of PlayerActivity instances currently started (visible). */
         private var visibleCount = 0
     }

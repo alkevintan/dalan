@@ -25,6 +25,8 @@ Licensing history: the original plan expected GPL-3.0 for SmartTube / MediaServi
 | commons-io `org/apache/commons/io/mod/Objects.java`, `mod/StandardCharsets.java` | `third_party/commons-io-2.8.0` | GPL-2.0 **with the Classpath exception** (Oracle/OpenJDK headers; copied by SharedModules). The Classpath exception permits linking into a work under other licences. |
 | V8 (inside `libj2v8.so`) | `third_party/j2v8/src/main/jniLibs/armeabi-v7a` | BSD-3-Clause (Google V8; J2V8 itself is EPL-1.0) |
 | J2V8 Java sources and JNI binding | `third_party/j2v8` | EPL-1.0 (`third_party/j2v8/LICENSE.txt`) |
+| App icon (beanbag "d"; generated with Google Gemini by the owner) | `app/src/main/res/drawable-*dpi/ic_launcher*.png` | the owner's |
+| Material Symbols icons (converted to vector drawables, marked in each file) | `app/src/main/res/drawable/ic_*.xml` | Apache-2.0 (c) Google |
 | ExoPlayer 2.10.6 fork | `third_party/exoplayer` | Apache-2.0 (c) Google; SmartTube additions MIT |
 
 ## Data downloaded at runtime (not bundled)
@@ -80,9 +82,11 @@ Taken from `SharedModules/constants.gradle`, pinned in `gradle/libs.versions.tom
 | cronet-api / cronet-okhttp | 105.5195.68 / 0.1.0 | as upstream (API classes only) |
 | core-ktx | 1.12.0 | as upstream |
 | kotlinx-coroutines-android | 1.7.3 | upstream's expression (`kotlinVersion`) is not a real coroutines version; used `kotlinxVersion` from the same file |
-| appcompat / preference | 1.2.0 / 1.1.0 | needed by sharedutils (not used by Dalan's UI) |
+| appcompat / preference | see note / 1.1.0 | needed by sharedutils (pins appcompat 1.2.0; Material Components brings a newer one) |
+| material (Material Components for Android) | 1.13.0 | Dalan's UI. The last release line for minSdk 21: 1.14.0 needs Android 6. It pulls in its AndroidX dependencies (activity, fragment, constraintlayout, coordinatorlayout, transition, viewpager2, graphics-shapes ...) |
+| robolectric | 4.16 | unit tests only (MIT) |
 | androidx.media | 1.0.1 | needed by the vendored ExoPlayer `ui` module |
-| recyclerview | 1.1.0 | the only AndroidX UI library used by the app |
+| recyclerview | 1.1.0 | feeds and lists |
 | protobuf-javalite / protoc | 3.17.3 | as upstream |
 | nanojson, webkit | 1.7 / 1.11.0 | as upstream |
 | **Bumped:** protobuf Gradle plugin | 0.9.5 -> **0.10.1** | 0.9.5 fails to apply under AGP 9.5 (`Cannot cast ... LibraryExtensionImpl to BaseExtension`) |
@@ -105,7 +109,8 @@ From the POMs in the Gradle cache (versions in the table above and `gradle/libs.
 | rxjava, rxandroid | Apache-2.0 |
 | cronet-api (org.chromium.net) | Chromium licence (POM: "Chromium and built-in dependencies", BSD-3-Clause based) |
 | cronet-okhttp | Apache-2.0 |
-| androidx (core-ktx, annotation, appcompat, preference, media, recyclerview, webkit) | Apache-2.0 |
+| androidx (core-ktx, annotation, appcompat, preference, media, recyclerview, webkit, and the ones Material Components needs) | Apache-2.0 |
+| com.google.android.material | Apache-2.0 |
 | kotlinx-coroutines-android | Apache-2.0 |
 | disklrucache, netcipher, okhttp-profiler | Apache-2.0 |
 | dnsjava | BSD-2-Clause |

@@ -26,9 +26,14 @@ protobuf = "3.17.3"
 protobufPlugin = "0.10.1"
 checker = "2.5.0"
 testRunner = "1.1.0"
+# Last line that supports minSdk 21; 1.14 needs Android 6.
+material = "1.13.0"
+robolectric = "4.16"
 okhttpProfiler = "1.0.8"
 
 [libraries]
+material = { module = "com.google.android.material:material", version.ref = "material" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 junit = { module = "junit:junit", version.ref = "junit" }
 retrofit = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
 retrofit-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.aktivesolutions.dalan"
         minSdk = 21
         targetSdk = 25
-        versionCode = 7
-        versionName = "0.3.0"
+        versionCode = 8
+        versionName = "0.4.0"
         ndk { abiFilters += "armeabi-v7a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -58,6 +58,7 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true // UI tests (Robolectric) inflate the real layouts
     }
 }
 
@@ -76,8 +77,10 @@ dependencies {
     implementation(libs.recyclerview)
     implementation(libs.annotation)
     implementation(libs.core.ktx)
+    implementation(libs.material)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     testImplementation("org.json:json:20240303") // the android.jar org.json is a stub in unit tests
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

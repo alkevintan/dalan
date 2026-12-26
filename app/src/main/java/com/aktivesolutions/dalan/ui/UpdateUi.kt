@@ -1,15 +1,16 @@
 package com.aktivesolutions.dalan.ui
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.app.ProgressDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import android.os.Build
+import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.loadingindicator.LoadingIndicator
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.aktivesolutions.dalan.R
@@ -35,22 +36,19 @@ object UpdateUi {
         val checked = { s.prefs.edit().putLong(KEY_LAST_CHECK, now).apply() }
         Updater.check(activity).subscribe({ r ->
             checked()
-            if (r.version != s.prefs.getString(KEY_SKIPPED, null) && alive(activity)) showAvailable(activity, r, manual = false)
+            if (r.version != s.prefs.getString(KEY_SKIPPED, null) && activity.alive()) showAvailable(activity, r)
         }, { }, { checked() })
     }
-
-    private fun alive(a: Activity) = !a.isFinishing && !(Build.VERSION.SDK_INT >= 17 && a.isDestroyed)
 
     /** dismiss() on a dialog whose activity was destroyed (e.g. Settings rotated mid-download) throws. */
     private fun safeDismiss(d: android.app.Dialog) { try { if (d.isShowing) d.dismiss() } catch (_: IllegalArgumentException) { } }
 
-    fun showAvailable(activity: Activity, r: Release, manual: Boolean) {
-        val tv = TextView(activity).apply {
+    fun showAvailable(activity: Activity, r: Release) {
+        val tv = text(activity, 14f, activity.themeColor(R.attr.dalanTextSecondary)).apply {
             text = r.notes.ifEmpty { activity.getString(R.string.update_no_notes) }
-            textSize = 14f
-            setPadding(dp(activity, 20), dp(activity, 8), dp(activity, 20), dp(activity, 8))
+            setPadding(dp(activity, 24), dp(activity, 8), dp(activity, 24), dp(activity, 8))
         }
-        AlertDialog.Builder(activity)
+        MaterialAlertDialogBuilder(activity)
             .setTitle(activity.getString(R.string.update_title, r.version))
             .setView(ScrollView(activity).apply { addView(tv) })
             .setPositiveButton(R.string.update_install) { _, _ -> start(activity, r) }
@@ -58,7 +56,7 @@ object UpdateUi {
             .setNegativeButton(R.string.update_skip) { _, _ ->
                 Settings.get(activity).prefs.edit().putString(KEY_SKIPPED, r.version).apply()
             }
-            .show()
+            .showSized()
     }
 
     private fun start(activity: Activity, r: Release) {
@@ -66,7 +64,7 @@ object UpdateUi {
         // "install unknown apps" permission itself, so only pre-check it when targeting 26+.
         if (Build.VERSION.SDK_INT >= 26 && activity.applicationInfo.targetSdkVersion >= 26 &&
             !activity.packageManager.canRequestPackageInstalls()) {
-            AlertDialog.Builder(activity)
+            MaterialAlertDialogBuilder(activity)
                 .setMessage(R.string.update_need_permission)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     try {
@@ -74,34 +72,48 @@ object UpdateUi {
                     } catch (_: ActivityNotFoundException) { }
                 }
                 .setNegativeButton(R.string.cancel, null)
-                .show()
+                .showSized()
             return
         }
         download(activity, r)
     }
 
-    @Suppress("DEPRECATION")
+    /** A small dialog with a loading indicator and one line of text; already shown. */
+    fun busyDialog(activity: Activity, label: Int): android.app.Dialog {
+        val row = row(activity)
+        row.setPadding(dp(activity, 24), dp(activity, 24), dp(activity, 24), dp(activity, 24))
+        row.addView(LoadingIndicator(activity))
+        row.addView(text(activity, 16f).apply { setText(label) }, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(activity, 16) })
+        return MaterialAlertDialogBuilder(activity).setView(row).showSized(320)
+    }
+
     private fun download(activity: Activity, r: Release) {
-        val dlg = ProgressDialog(activity).apply {
-            setTitle(R.string.update_downloading)
-            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
-            max = 100
-            setCancelable(true)
-        }
+        val box = column(activity)
+        box.setPadding(dp(activity, 24), dp(activity, 16), dp(activity, 24), 0)
+        val bar = inflate(activity, R.layout.progress_wavy_linear, box) as LinearProgressIndicator
+        val percent = text(activity, 14f, activity.themeColor(R.attr.dalanTextSecondary)).apply { text = "0%" }
+        box.addView(bar)
+        box.addView(percent, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(activity, 12) })
+        val dlg = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.update_downloading)
+            .setView(box)
+            .setNegativeButton(R.string.cancel) { d, _ -> d.cancel() }
+            .create()
+        dlg.setCanceledOnTouchOutside(false)
         val app = activity.applicationContext
-        val sub = Updater.download(activity, r) { p -> activity.runOnUiThread { dlg.progress = p } }
+        val sub = Updater.download(activity, r) { p -> activity.runOnUiThread { bar.setProgressCompat(p, true); percent.text = "$p%" } }
             .observeOn(Schedulers.io())
             .map { file -> file to Updater.verify(app, file) } // parses and checks the whole APK: keep it off the UI thread
             .observeOn(AndroidSchedulers.mainThread())
             .subscribe({ (file, verdict) ->
                 safeDismiss(dlg)
-                if (alive(activity)) install(activity, r, file, verdict) else if (verdict != Updater.Verdict.OK) file.delete()
+                if (activity.alive()) install(activity, r, file, verdict) else if (verdict != Updater.Verdict.OK) file.delete()
             }, { e ->
                 safeDismiss(dlg)
-                if (alive(activity) && e !is java.util.concurrent.CancellationException) Toast.makeText(activity, R.string.update_download_failed, Toast.LENGTH_LONG).show()
+                if (activity.alive() && e !is java.util.concurrent.CancellationException) Toast.makeText(activity, R.string.update_download_failed, Toast.LENGTH_LONG).show()
             })
         dlg.setOnCancelListener { sub.dispose() }
-        dlg.show()
+        dlg.showSized()
     }
 
     private fun install(activity: Activity, r: Release, file: File, verdict: Updater.Verdict) {
@@ -112,13 +124,13 @@ object UpdateUi {
                 Updater.Verdict.NOT_NEWER -> activity.getString(R.string.update_not_newer)
                 else -> activity.getString(R.string.update_bad_signature, Updater.RELEASES_PAGE)
             }
-            AlertDialog.Builder(activity)
+            MaterialAlertDialogBuilder(activity)
                 .setMessage(msg)
                 .setPositiveButton(R.string.update_open_page) { _, _ ->
                     try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updater.RELEASES_PAGE))) } catch (_: ActivityNotFoundException) { }
                 }
                 .setNegativeButton(R.string.cancel, null)
-                .show()
+                .showSized()
             return
         }
         try {

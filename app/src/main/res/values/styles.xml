@@ -1,74 +1,118 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Dark (the original look) -->
-    <style name="Theme.Dalan.Dark" parent="android:Theme.Material">
-        <item name="dalanBg">@color/dark_bg</item>
-        <item name="dalanSurface">@color/dark_surface</item>
-        <item name="dalanTextPrimary">@color/dark_text_primary</item>
-        <item name="dalanTextSecondary">@color/dark_text_secondary</item>
-        <item name="dalanAccent">@color/dark_accent</item>
-        <item name="dalanSkeleton">@color/dark_skeleton</item>
-        <item name="dalanThumbBg">@color/dark_thumb_bg</item>
-        <item name="dalanLink">@color/dark_link</item>
-        <item name="android:colorAccent">@color/dark_accent</item>
-        <item name="android:colorPrimary">@color/dark_surface</item>
-        <item name="android:colorPrimaryDark">@color/dark_status</item>
-        <item name="android:windowBackground">@color/dark_bg</item>
-        <item name="android:statusBarColor">@color/dark_status</item>
+    <style name="Theme.Dalan.Dark" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/dark_primary</item>
+        <item name="colorOnPrimary">@color/dark_on_primary</item>
+        <item name="colorPrimaryContainer">@color/dark_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/dark_on_primary_container</item>
+        <item name="colorPrimaryInverse">@color/dark_inverse_primary</item>
+        <item name="colorSecondary">@color/dark_secondary</item>
+        <item name="colorOnSecondary">@color/dark_on_secondary</item>
+        <item name="colorSecondaryContainer">@color/dark_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/dark_on_secondary_container</item>
+        <item name="colorError">@color/dark_error</item>
+        <item name="colorOnError">@color/dark_on_error</item>
+        <item name="colorErrorContainer">@color/dark_error_container</item>
+        <item name="colorOnErrorContainer">@color/dark_on_error_container</item>
+        <item name="colorSurface">@color/dark_surface</item>
+        <item name="colorOnSurface">@color/dark_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/dark_on_surface_variant</item>
+        <item name="colorSurfaceContainerLowest">@color/dark_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/dark_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/dark_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/dark_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/dark_surface_container_highest</item>
+        <item name="colorOutline">@color/dark_outline</item>
+        <item name="colorOutlineVariant">@color/dark_outline_variant</item>
+        <item name="colorSurfaceInverse">@color/dark_inverse_surface</item>
+        <item name="colorOnSurfaceInverse">@color/dark_inverse_on_surface</item>
+        <item name="colorTertiary">@color/dark_secondary</item>
+        <item name="colorOnTertiary">@color/dark_on_secondary</item>
+        <item name="colorTertiaryContainer">@color/dark_secondary_container</item>
+        <item name="colorOnTertiaryContainer">@color/dark_on_secondary_container</item>
+        <item name="android:colorBackground">@color/dark_surface</item>
+        <item name="colorOnBackground">@color/dark_on_surface</item>
+        <item name="dalanBg">@color/dark_surface</item>
+        <item name="dalanSurface">@color/dark_surface_container_high</item>
+        <item name="dalanTextPrimary">@color/dark_on_surface</item>
+        <item name="dalanTextSecondary">@color/dark_on_surface_variant</item>
+        <item name="dalanAccent">@color/dark_primary</item>
+        <item name="dalanThumbBg">@color/dark_surface_container_highest</item>
+        <item name="android:windowBackground">@color/dark_surface</item>
+        <item name="android:statusBarColor">@color/dark_surface</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="23">false</item>
     </style>
 
-    <!-- Light -->
-    <style name="Theme.Dalan.Light" parent="android:Theme.Material.Light">
-        <item name="dalanBg">@color/light_bg</item>
-        <item name="dalanSurface">@color/light_surface</item>
-        <item name="dalanTextPrimary">@color/light_text_primary</item>
-        <item name="dalanTextSecondary">@color/light_text_secondary</item>
-        <item name="dalanAccent">@color/light_accent</item>
-        <item name="dalanSkeleton">@color/light_skeleton</item>
-        <item name="dalanThumbBg">@color/light_thumb_bg</item>
-        <item name="dalanLink">@color/light_link</item>
-        <item name="android:colorAccent">@color/light_accent</item>
-        <item name="android:colorPrimary">@color/light_surface</item>
-        <item name="android:colorPrimaryDark">@color/light_status</item>
-        <item name="android:windowBackground">@color/light_bg</item>
+    <!-- Player: the window (video letterbox) stays black; only the info panel and dialogs follow the theme. -->
+    <style name="Theme.Dalan.Player.Dark" parent="Theme.Dalan.Dark">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="23">false</item>
+    </style>
+
+    <style name="Theme.Dalan.Light" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/light_primary</item>
+        <item name="colorOnPrimary">@color/light_on_primary</item>
+        <item name="colorPrimaryContainer">@color/light_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/light_on_primary_container</item>
+        <item name="colorPrimaryInverse">@color/light_inverse_primary</item>
+        <item name="colorSecondary">@color/light_secondary</item>
+        <item name="colorOnSecondary">@color/light_on_secondary</item>
+        <item name="colorSecondaryContainer">@color/light_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/light_on_secondary_container</item>
+        <item name="colorError">@color/light_error</item>
+        <item name="colorOnError">@color/light_on_error</item>
+        <item name="colorErrorContainer">@color/light_error_container</item>
+        <item name="colorOnErrorContainer">@color/light_on_error_container</item>
+        <item name="colorSurface">@color/light_surface</item>
+        <item name="colorOnSurface">@color/light_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/light_on_surface_variant</item>
+        <item name="colorSurfaceContainerLowest">@color/light_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/light_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/light_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/light_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/light_surface_container_highest</item>
+        <item name="colorOutline">@color/light_outline</item>
+        <item name="colorOutlineVariant">@color/light_outline_variant</item>
+        <item name="colorSurfaceInverse">@color/light_inverse_surface</item>
+        <item name="colorOnSurfaceInverse">@color/light_inverse_on_surface</item>
+        <item name="colorTertiary">@color/light_secondary</item>
+        <item name="colorOnTertiary">@color/light_on_secondary</item>
+        <item name="colorTertiaryContainer">@color/light_secondary_container</item>
+        <item name="colorOnTertiaryContainer">@color/light_on_secondary_container</item>
+        <item name="android:colorBackground">@color/light_surface</item>
+        <item name="colorOnBackground">@color/light_on_surface</item>
+        <item name="dalanBg">@color/light_surface</item>
+        <item name="dalanSurface">@color/light_surface_container_high</item>
+        <item name="dalanTextPrimary">@color/light_on_surface</item>
+        <item name="dalanTextSecondary">@color/light_on_surface_variant</item>
+        <item name="dalanAccent">@color/light_primary</item>
+        <item name="dalanThumbBg">@color/light_surface_container_highest</item>
+        <item name="android:windowBackground">@color/light_surface</item>
         <item name="android:statusBarColor">@color/light_status</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
         <item name="android:windowLightStatusBar" tools:targetApi="23">true</item>
     </style>
 
     <!-- Player: the window (video letterbox) stays black; only the info panel and dialogs follow the theme. -->
-    <style name="Theme.Dalan.Player.Dark" parent="android:Theme.Material.NoActionBar">
-        <item name="dalanBg">@color/dark_bg</item>
-        <item name="dalanSurface">@color/dark_surface</item>
-        <item name="dalanTextPrimary">@color/dark_text_primary</item>
-        <item name="dalanTextSecondary">@color/dark_text_secondary</item>
-        <item name="dalanAccent">@color/dark_accent</item>
-        <item name="dalanSkeleton">@color/dark_skeleton</item>
-        <item name="dalanThumbBg">@color/dark_thumb_bg</item>
-        <item name="dalanLink">@color/dark_link</item>
-        <item name="android:colorAccent">@color/dark_accent</item>
-        <item name="android:colorPrimary">@color/dark_surface</item>
-        <item name="android:colorPrimaryDark">@android:color/black</item>
+    <style name="Theme.Dalan.Player.Light" parent="Theme.Dalan.Light">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:statusBarColor">@android:color/black</item>
-    </style>
-
-    <style name="Theme.Dalan.Player.Light" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="dalanBg">@color/light_bg</item>
-        <item name="dalanSurface">@color/light_surface</item>
-        <item name="dalanTextPrimary">@color/light_text_primary</item>
-        <item name="dalanTextSecondary">@color/light_text_secondary</item>
-        <item name="dalanAccent">@color/light_accent</item>
-        <item name="dalanSkeleton">@color/light_skeleton</item>
-        <item name="dalanThumbBg">@color/light_thumb_bg</item>
-        <item name="dalanLink">@color/light_link</item>
-        <item name="android:colorAccent">@color/light_accent</item>
-        <item name="android:colorPrimary">@color/light_surface</item>
-        <item name="android:colorPrimaryDark">@android:color/black</item>
-        <item name="android:windowBackground">@android:color/black</item>
-        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="23">false</item>
     </style>
 
     <!-- Manifest (launch window) themes: follow the system night mode on Android 10+, dark below. -->
     <style name="Theme.Dalan" parent="Theme.Dalan.Dark" />
     <style name="Theme.Dalan.Player" parent="Theme.Dalan.Player.Dark" />
+
+    <!-- Full-screen dialog (filter editor on phones): slides over the screen, themed by whatever context opens it. -->
+    <style name="ThemeOverlay.Dalan.FullScreenDialog" parent="ThemeOverlay.Material3.Dialog">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+    </style>
 </resources>

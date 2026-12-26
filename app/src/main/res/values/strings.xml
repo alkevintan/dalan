@@ -27,6 +27,13 @@
     <string name="news">News</string>
     <string name="sports">Sports</string>
     <string name="live">Live</string>
+    <string name="live_badge">LIVE</string>
+    <string name="topics">Topics</string>
+    <string name="destinations">Destinations</string>
+    <string name="back">Back</string>
+    <string name="clear">Clear</string>
+    <string name="seek_bar">Seek bar</string>
+    <string name="buffering">Buffering</string>
     <string name="search_hint">Search YouTube</string>
     <string name="refresh">Refresh</string>
     <string name="settings">Settings</string>
@@ -46,8 +53,7 @@
     <string name="close">Close</string>
     <string name="play_pause">Play/pause</string>
     <string name="notif_channel">Playback</string>
-    <string name="views_fmt">%1$s</string>
-    <string name="unsupported_item">This item type isn\'t supported in Dalan 0.1.</string>
+    <string name="unsupported_item">This item type isn\'t supported in Dalan.</string>
     <string name="no_captions">No captions available.</string>
     <string name="about">About and licenses</string>
     <string name="uploads">Uploads</string>
@@ -164,7 +170,8 @@
     <string name="filter_expires">Expires %1$s</string>
     <string name="filter_expired">Expired</string>
     <string name="filter_name_hint">Name (optional)</string>
-    <string name="filter_terms_hint">Words to hide, one per line or comma-separated. Use * at the end for a prefix, e.g. zelda*. Several words match as a phrase.</string>
+    <string name="filter_terms_label">Words to hide</string>
+    <string name="filter_terms_hint">One per line or comma-separated. Use * at the end for a prefix, e.g. zelda*. Several words match as a phrase.</string>
     <string name="filter_scope_label">Match in</string>
     <string name="filter_expiry_label">Expires</string>
     <string name="filter_expiry_never">Never</string>
@@ -221,9 +228,8 @@
     <string name="pref_country">Country</string>
     <string name="pref_country_note">YouTube picks the country for recommendations and trending from your network location. Language steers which content you see.</string>
     <string name="language_auto">Automatic (system)</string>
-    <string-array name="language_placeholder"><item>@string/language_auto</item></string-array>
-    <string-array name="language_placeholder_values"><item></item></string-array>
     <string name="pref_updates_cat">Updates</string>
+    <string name="pref_not_signed_in">Not signed in</string>
     <string name="pref_check_update">Check for updates</string>
     <string name="pref_current_version">Current version %1$s</string>
     <string name="pref_auto_update">Automatically check for updates</string>

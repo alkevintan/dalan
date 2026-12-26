@@ -1,14 +1,12 @@
 package com.aktivesolutions.dalan.ui
 
 import android.content.Context
-import android.content.res.Configuration
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -16,6 +14,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
+import com.google.android.material.loadingindicator.LoadingIndicator
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import io.reactivex.disposables.Disposable
@@ -23,25 +22,25 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * Shared feed widget: a grid (4 columns landscape / 3 portrait) with infinite scroll through
+ * Shared feed widget: a grid (4 columns, 3 on medium windows, a list on phones) with infinite scroll through
  * `continueGroup`, or a vertical list of titled horizontal rows, plus loading/error/empty states.
  */
 class FeedView(context: Context) : FrameLayout(context) {
     private val recycler = RecyclerView(context)
-    private val skeletonHolder = FrameLayout(context) // opaque, so a stale list behind it never shows through
-    private var skeleton: PulseLayout? = null
-    private var skeletonKey = ""
-    private val moreSpinner = ProgressBar(context)
-    private val message = TextView(context)
-    private val retry = Button(context)
-    private val errorBox = LinearLayout(context)
+    private val loaderView = LoadingIndicator(context)
+    private val loader = DelayedLoader(loaderView)
+    private val moreLoader = LoadingIndicator(context)
+    private val stateIcon = ImageView(context)
+    private val message = text(context, 16f)
+    private val retry = tonalButton(context, context.getString(R.string.retry), R.drawable.ic_refresh) { onRetry?.invoke() }
+    private val errorBox = column(context)
 
     private val cardClick: (MediaItem) -> Unit = { Nav.open(context, it) }
     private val cardLongClick: (MediaItem) -> Unit = { item ->
         FilterUi.showItemMenu(context, item, { reapplyFilters() }, { dismissed.add(it); reapplyFilters() }, filterEnabled)
     }
     private val gridAdapter = CardAdapter(0, cardClick, cardLongClick)
-    private val grid = GridLayoutManager(context, spanCount())
+    private val grid = GridLayoutManager(context, columns())
     private val list = LinearLayoutManager(context)
     private val sectionsAdapter = SectionsAdapter(context, cardClick, cardLongClick)
 
@@ -66,10 +65,9 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     /** Ignore channel blocks / channel-name rules (a channel's own page); title rules still apply. */
     var titleOnlyFilters = false
-    private val loadMoreBtn = Button(context)
-
-    /** Called with true when the skeleton is shown and false when content, an error or the empty state replaces it. */
-    var onLoadingChanged: ((Boolean) -> Unit)? = null
+    private val loadMoreBtn = tonalButton(context, context.getString(R.string.filter_load_more)) {
+        setPaused(false); emptyPages = 0; loadFailed = false; maybeLoadMore()
+    }
 
     init {
         recycler.setHasFixedSize(false)
@@ -84,86 +82,76 @@ class FeedView(context: Context) : FrameLayout(context) {
                 maybeLoadMore()
             }
         })
-        addView(recycler, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        skeletonHolder.setBackgroundColor(context.themeColor(R.attr.dalanBg))
-        skeletonHolder.visibility = View.GONE
-        skeletonHolder.isClickable = true // swallow touches so nothing underneath can be tapped while loading
-        skeletonHolder.contentDescription = context.getString(R.string.loading)
-        addView(skeletonHolder, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        moreSpinner.visibility = View.GONE
-        addView(moreSpinner, LayoutParams(dp(context, 32), dp(context, 32), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(context, 8) })
+        recycler.clipToPadding = false
+        addView(recycler, LayoutParams(MATCH, MATCH))
+        addView(loaderView, LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        moreLoader.visibility = View.GONE
+        addView(moreLoader, LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(context, 8) })
 
-        loadMoreBtn.setText(R.string.filter_load_more)
         loadMoreBtn.visibility = View.GONE
-        loadMoreBtn.setOnClickListener { setPaused(false); emptyPages = 0; loadFailed = false; maybeLoadMore() }
-        addView(loadMoreBtn, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(context, 16) })
+        addView(loadMoreBtn, LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(context, 16) })
 
         message.gravity = Gravity.CENTER
-        message.setTextColor(context.themeColor(R.attr.dalanTextPrimary))
-        retry.setText(R.string.retry)
-        retry.setStartGlyph(R.drawable.ic_refresh)
-        retry.setOnClickListener { onRetry?.invoke() }
-        errorBox.orientation = LinearLayout.VERTICAL
         errorBox.gravity = Gravity.CENTER_HORIZONTAL
-        errorBox.addView(message)
-        errorBox.addView(retry)
-        addView(errorBox, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        errorBox.setPadding(dp(context, 24), 0, dp(context, 24), 0)
+        errorBox.addView(stateIcon, LinearLayout.LayoutParams(dp(context, 40), dp(context, 40)))
+        errorBox.addView(message, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(context, 16) })
+        errorBox.addView(retry, LinearLayout.LayoutParams(WRAP, dp(context, 48)).apply { topMargin = dp(context, 16) })
+        addView(errorBox, LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        applyWidth()
         showLoading()
     }
 
-    private fun spanCount() =
-        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 4 else 3
+    private fun columns() = when (context.widthClass) {
+        WidthClass.COMPACT -> 1
+        WidthClass.MEDIUM -> 3
+        WidthClass.EXPANDED -> 4
+    }
+
+    /** Columns and margins for the current window width. */
+    private fun applyWidth() {
+        grid.spanCount = columns()
+        gridAdapter.listRows = columns() == 1
+        // Cards have 8dp of padding of their own. Section rows scroll edge to edge and bring their own margin.
+        val side = if (flat) context.edgeMargin - dp(context, 8) else 0
+        recycler.setPadding(side, 0, side, dp(context, 8))
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        gridAdapter.cellWidthPx = ((w - 2 * context.edgeMargin + dp(context, 16)) / columns() - dp(context, 16)).coerceAtLeast(1)
+    }
 
     /** Call from Activity.onConfigurationChanged. */
     fun updateSpan() {
-        grid.spanCount = spanCount(); sectionsAdapter.notifyDataSetChanged()
-        if (skeletonHolder.visibility == View.VISIBLE) showSkeleton(skeletonKey.startsWith("s"))
+        applyWidth()
+        sectionsAdapter.notifyDataSetChanged()
     }
 
-    /** Skeleton placeholders shaped like the content to come: titled rows ([sections]) or a grid. */
-    fun showLoading(sections: Boolean = false) {
+    fun showLoading() {
         hasContent = false
         rawGroups = emptyList(); extraPages.clear(); dismissed.clear(); emptyPages = 0; setPaused(false)
         moreAction?.dispose(); loadingMore = false
         errorBox.visibility = View.GONE
-        moreSpinner.visibility = View.GONE
-        recycler.visibility = View.INVISIBLE // a stale list must not stay live (touch / accessibility) under the skeleton
-        showSkeleton(sections)
+        moreLoader.visibility = View.GONE
+        recycler.visibility = View.INVISIBLE // a stale list must not stay live (touch / accessibility) while loading
+        loader.set(true)
     }
 
-    private fun showSkeleton(sections: Boolean) {
-        val key = if (sections) "s${resources.displayMetrics.widthPixels}" else "g${spanCount()}"
-        if (key != skeletonKey || skeleton == null) {
-            skeleton?.let { skeletonHolder.removeView(it) } // detaching stops its animator
-            val content = if (sections) Skeleton.sections(context) else Skeleton.grid(context, spanCount())
-            skeleton = Skeleton.pulse(context, content).also { skeletonHolder.addView(it) }
-            skeletonKey = key
-        }
-        val wasHidden = skeletonHolder.visibility != View.VISIBLE
-        skeletonHolder.visibility = View.VISIBLE
-        if (wasHidden) onLoadingChanged?.invoke(true)
-    }
-
-    private fun hideSkeleton() {
-        if (skeletonHolder.visibility == View.GONE) return
-        skeletonHolder.visibility = View.GONE // PulseLayout stops its animator when it is no longer shown
-        onLoadingChanged?.invoke(false)
+    private fun showState(icon: Int, text: CharSequence, canRetry: Boolean) {
+        loader.set(false)
+        stateIcon.setImageDrawable(context.glyph(icon, context.themeColor(R.attr.dalanTextSecondary)))
+        message.text = text
+        retry.visibility = if (canRetry) View.VISIBLE else View.GONE
+        errorBox.visibility = View.VISIBLE
     }
 
     fun showError(text: String?, retryAction: () -> Unit) {
-        hideSkeleton()
-        message.text = if (text.isNullOrBlank()) context.getString(R.string.error_generic) else text
-        retry.visibility = View.VISIBLE
         onRetry = retryAction
-        errorBox.visibility = View.VISIBLE
+        showState(R.drawable.ic_wifi_off, if (text.isNullOrBlank()) context.getString(R.string.error_generic) else text, true)
     }
 
-    fun showEmpty() {
-        hideSkeleton()
-        message.setText(R.string.empty)
-        retry.visibility = View.GONE
-        errorBox.visibility = View.VISIBLE
-    }
+    fun showEmpty() = showState(R.drawable.ic_inbox, context.getString(R.string.empty), false)
 
     fun scrollToTop() { recycler.scrollToPosition(0) }
 
@@ -174,7 +162,7 @@ class FeedView(context: Context) : FrameLayout(context) {
     fun showGroups(groups: List<MediaGroup>, sections: Boolean) {
         val nonEmpty = groups.filter { !it.mediaItems.isNullOrEmpty() }
         if (nonEmpty.isEmpty()) { if (!hasContent) showEmpty(); return }
-        if (!hasContent) { moreAction?.dispose(); loadingMore = false; moreSpinner.visibility = View.GONE; loadFailed = false; endReached = false }
+        if (!hasContent) { moreAction?.dispose(); loadingMore = false; moreLoader.visibility = View.GONE; loadFailed = false; endReached = false }
         hasContent = true
         rawGroups = nonEmpty
         rawSections = sections
@@ -218,12 +206,13 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     private fun render() {
         recycler.visibility = View.VISIBLE
-        hideSkeleton()
+        loader.set(false)
         errorBox.visibility = View.GONE
         if (rawSections) {
             // Titled rows (one per group). Partial updates only add / refresh rows: no new LayoutManager or adapter.
             if (flat || recycler.adapter !== sectionsAdapter) {
                 flat = false
+                applyWidth()
                 recycler.layoutManager = list
                 recycler.adapter = sectionsAdapter
             }
@@ -233,8 +222,8 @@ class FeedView(context: Context) : FrameLayout(context) {
         } else {
             if (!flat || recycler.adapter !== gridAdapter) {
                 flat = true
+                applyWidth()
                 recycler.layoutManager = grid
-                grid.spanCount = spanCount()
                 recycler.adapter = gridAdapter
             }
             val items = (rawGroups.asSequence() + extraPages.asSequence()).flatMap { visible(it.mediaItems) }.toList()
@@ -246,9 +235,7 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     /** Content exists but every item is filtered: say so (paging, if any, carries on behind the message). */
     private fun showAllHidden() {
-        message.setText(R.string.filters_all_hidden)
-        retry.visibility = View.GONE
-        errorBox.visibility = View.VISIBLE
+        showState(R.drawable.ic_filter, context.getString(R.string.filters_all_hidden), false)
     }
 
     /** Auto-paging stopped after several fully filtered pages: offer a button, since a scroll may be impossible. */
@@ -265,7 +252,7 @@ class FeedView(context: Context) : FrameLayout(context) {
         val g = lastGroup ?: return
         if (g.nextPageKey == null) { endReached = true; return }
         loadingMore = true
-        moreSpinner.visibility = View.VISIBLE
+        moreLoader.visibility = View.VISIBLE
         var got = false
         moreAction = Repo.continueGroup(g).subscribe({ next ->
             got = true
@@ -279,19 +266,19 @@ class FeedView(context: Context) : FrameLayout(context) {
                 endReached = true // end of feed (judged on the raw page)
             }
             loadingMore = false
-            moreSpinner.visibility = View.GONE
+            moreLoader.visibility = View.GONE
             if (emptyPages >= MAX_EMPTY_PAGES) { loadFailed = true; emptyPages = 0; if (!endReached) setPaused(true) } // wait for a scroll or the button
             else recycler.post { maybeLoadMore() }
         }, {
             loadingMore = false
-            moreSpinner.visibility = View.GONE
+            moreLoader.visibility = View.GONE
             loadFailed = true // keep lastGroup: scrolling again retries
         }, {
-            if (!got) { loadingMore = false; moreSpinner.visibility = View.GONE; endReached = true }
+            if (!got) { loadingMore = false; moreLoader.visibility = View.GONE; endReached = true }
         })
     }
 
-    fun dispose() { moreAction?.dispose(); skeleton?.let { skeletonHolder.removeView(it) } }
+    fun dispose() { moreAction?.dispose() }
 
     private companion object { const val MAX_EMPTY_PAGES = 5 }
 }
@@ -307,7 +294,7 @@ class SectionsAdapter(
 
     private val rows = ArrayList<Row>()
     private val pool = RecyclerView.RecycledViewPool()
-    private val cardWidth = dp(context, 220)
+    private val cardWidth = dp(context, 220 + 16) // card padding included
 
     private fun sameItems(a: List<MediaItem>, b: List<MediaItem>): Boolean {
         if (a === b) return true
@@ -338,13 +325,12 @@ class SectionsAdapter(
         val root = LinearLayout(context)
         root.orientation = LinearLayout.VERTICAL
         root.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        val title = TextView(context)
-        title.setTextColor(context.themeColor(R.attr.dalanTextPrimary))
-        title.textSize = 16f
-        title.setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 2))
+        val title = text(context, 16f, medium = true)
+        if (android.os.Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
         val row = RecyclerView(context)
         row.layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
         row.setRecycledViewPool(pool)
+        row.clipToPadding = false
         row.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
                 ImageLoader.setPaused(newState == RecyclerView.SCROLL_STATE_SETTLING)
@@ -359,6 +345,9 @@ class SectionsAdapter(
 
     override fun onBindViewHolder(h: RowHolder, position: Int) {
         val r = rows[position]
+        val m = context.edgeMargin
+        h.title.setPadding(m, dp(context, 12), m, dp(context, 4))
+        h.row.setPadding(m - dp(context, 8), 0, m - dp(context, 8), 0)
         h.title.text = r.group.title ?: ""
         h.title.visibility = if (r.group.title.isNullOrBlank()) View.GONE else View.VISIBLE
         h.adapter.setItems(r.items)

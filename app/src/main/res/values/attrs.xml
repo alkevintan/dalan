@@ -5,7 +5,5 @@
     <attr name="dalanTextPrimary" format="color" />
     <attr name="dalanTextSecondary" format="color" />
     <attr name="dalanAccent" format="color" />
-    <attr name="dalanSkeleton" format="color" />
     <attr name="dalanThumbBg" format="color" />
-    <attr name="dalanLink" format="color" />
 </resources>

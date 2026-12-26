@@ -65,7 +65,7 @@ class FilterMatcher(rules: List<FilterRule>, nowMs: Long) {
         for (r in rules) {
             if (!r.isActive(nowMs)) continue
             r.expiresAt?.let { if (it < next) next = it }
-            for (id in r.channelIds.keys) if (id.isNotEmpty()) channelRules.putIfAbsent(id, r)
+            for (id in r.channelIds.keys) if (id.isNotEmpty() && id !in channelRules) channelRules[id] = r
             val regexes = r.terms.mapNotNull { termRegex(it) }
             if (regexes.isEmpty()) continue
             val joined = regexes.joinToString("|") { "(?:$it)" }
@@ -121,19 +121,10 @@ class FilterMatcher(rules: List<FilterRule>, nowMs: Long) {
         fun normalize(s: String): String =
             MARKS.replace(Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD), "")
 
-        private fun usesSpacelessScript(s: String): Boolean {
-            var i = 0
-            while (i < s.length) {
-                val cp = s.codePointAt(i)
-                when (Character.UnicodeScript.of(cp)) {
-                    Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
-                    Character.UnicodeScript.THAI, Character.UnicodeScript.HANGUL -> return true
-                    else -> {}
-                }
-                i += Character.charCount(cp)
-            }
-            return false
-        }
+        // A regex, because Character.UnicodeScript needs Android 7.
+        private val SPACELESS = Regex("[\\p{script=Han}\\p{script=Hiragana}\\p{script=Katakana}\\p{script=Thai}\\p{script=Hangul}]")
+
+        private fun usesSpacelessScript(s: String) = SPACELESS.containsMatchIn(s)
 
         /**
          * Regex for one term, or null when it has no letters / digits. Whole words only (lookarounds on letters and

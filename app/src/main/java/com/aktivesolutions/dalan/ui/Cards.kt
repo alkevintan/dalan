@@ -1,10 +1,12 @@
 package com.aktivesolutions.dalan.ui
 
 import android.content.Context
+import android.graphics.Color
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
@@ -20,22 +22,69 @@ internal fun formatDuration(ms: Long): String {
     return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%d:%02d", m, s)
 }
 
+/** Holder for item_card.xml and item_row.xml, which use the same ids. */
 class CardHolder(v: View) : RecyclerView.ViewHolder(v) {
-    val thumb: ImageView = v.findViewById(R.id.thumb)
+    val thumbBox: View = v.findViewById(R.id.thumb_box)
+    val thumb: ThumbView = v.findViewById(R.id.thumb)
     val badge: TextView = v.findViewById(R.id.badge)
+    val texts: LinearLayout = v.findViewById(R.id.texts)
     val title: TextView = v.findViewById(R.id.title)
     val subtitle: TextView = v.findViewById(R.id.subtitle)
+
+    /** @param thumbW width the thumbnail is shown at, in pixels: the size it is decoded to */
+    fun bind(item: MediaItem, thumbW: Int) {
+        val c = itemView.context
+        val isChannel = item.type == MediaItem.TYPE_CHANNEL
+        title.text = item.title ?: ""
+        subtitle.text = item.secondTitle?.toString().takeUnless { it.isNullOrBlank() } ?: item.author ?: ""
+        val label = when {
+            item.isLive -> c.getString(R.string.live_badge)
+            !item.badgeText.isNullOrBlank() -> item.badgeText
+            else -> formatDuration(item.durationMs)
+        }
+        badge.text = label
+        badge.visibility = if (label.isNullOrEmpty()) View.GONE else View.VISIBLE
+        if (item.isLive != badgeLive) {
+            badgeLive = item.isLive
+            badge.setBackgroundResource(if (item.isLive) R.drawable.badge_live_bg else R.drawable.badge_bg)
+            val icon = if (item.isLive) c.glyph(R.drawable.ic_nav_live_off, Color.WHITE).apply { setBounds(0, 0, dp(c, 14), dp(c, 14)) } else null
+            badge.setCompoundDrawablesRelative(icon, null, null, null)
+        }
+        thumb.circle = isChannel
+        if (row) texts.layoutParams = (texts.layoutParams as LinearLayout.LayoutParams).apply { gravity = if (isChannel) Gravity.CENTER_VERTICAL else Gravity.TOP }
+        ImageLoader.load(thumb, item.cardImageUrl, thumbW, thumbW * 9 / 16)
+    }
+
+    private val row = (v as LinearLayout).orientation == LinearLayout.HORIZONTAL
+    private var badgeLive: Boolean? = null
+}
+
+/** Inflates a list row ([thumbDp] wide thumbnail, text next to it). */
+internal fun rowHolder(parent: ViewGroup, thumbDp: Int, cornerDp: Int): CardHolder {
+    val c = parent.context
+    val h = CardHolder(LayoutInflater.from(c).inflate(R.layout.item_row, parent, false))
+    h.thumbBox.layoutParams = h.thumbBox.layoutParams.apply { width = dp(c, thumbDp) }
+    h.thumb.cornerDp = cornerDp
+    h.itemView.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
+    return h
 }
 
 /**
  * Cards for videos / channels / playlists. [cardWidthPx] > 0 gives a fixed width (horizontal rows),
- * 0 means "fill the grid cell".
+ * 0 means "fill the grid cell", or a list row while [listRows] is on.
  */
 class CardAdapter(
     private val cardWidthPx: Int = 0,
     private val onClick: (MediaItem) -> Unit,
     private val onLongClick: ((MediaItem) -> Unit)? = null,
 ) : RecyclerView.Adapter<CardHolder>() {
+
+    /** Phones show flat feeds as a list. */
+    var listRows = false
+        set(v) { if (field != v) { field = v; notifyDataSetChanged() } }
+
+    /** Width of a grid cell's thumbnail in pixels. */
+    var cellWidthPx = 256
 
     private val items = ArrayList<MediaItem>()
 
@@ -64,33 +113,30 @@ class CardAdapter(
 
     override fun getItemCount() = items.size
 
+    override fun getItemViewType(position: Int) = if (listRows) 1 else 0
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CardHolder {
-        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_card, parent, false)
-        if (cardWidthPx > 0) v.layoutParams = RecyclerView.LayoutParams(cardWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
-        else v.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        return CardHolder(v)
+        if (viewType == 1) return rowHolder(parent, ROW_THUMB_DP, 12)
+        val h = CardHolder(LayoutInflater.from(parent.context).inflate(R.layout.item_card, parent, false))
+        if (cardWidthPx > 0) {
+            h.itemView.layoutParams = RecyclerView.LayoutParams(cardWidthPx, WRAP)
+            // Every card in a horizontal row is equally high, or the row would cut off a taller one that scrolls in.
+            h.title.minLines = 2; h.subtitle.minLines = 2
+        } else h.itemView.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
+        return h
     }
 
     override fun onBindViewHolder(h: CardHolder, position: Int) {
         val item = items[position]
-        h.title.text = item.title ?: ""
-        val sub = item.secondTitle?.toString().takeUnless { it.isNullOrBlank() } ?: item.author ?: ""
-        h.subtitle.text = sub
-        val badge = when {
-            item.isLive -> "LIVE"
-            !item.badgeText.isNullOrBlank() -> item.badgeText
-            else -> formatDuration(item.durationMs)
-        }
-        h.badge.text = badge
-        h.badge.visibility = if (badge.isNullOrEmpty()) View.GONE else View.VISIBLE
-        val w = if (cardWidthPx > 0) cardWidthPx else 256
-        ImageLoader.load(h.thumb, item.cardImageUrl, w, w * 9 / 16)
+        h.bind(item, if (cardWidthPx > 0) cardWidthPx else if (listRows) dp(h.itemView.context, ROW_THUMB_DP) else cellWidthPx)
         h.itemView.setOnClickListener { onClick(item) }
         val lc = onLongClick
         if (lc != null) h.itemView.setOnLongClickListener { lc(item); true } else h.itemView.setOnLongClickListener(null)
     }
 
     override fun onViewRecycled(h: CardHolder) { ImageLoader.cancel(h.thumb) }
+
+    private companion object { const val ROW_THUMB_DP = 160 }
 }
 
 internal fun dp(context: Context, v: Int): Int = (v * context.resources.displayMetrics.density + 0.5f).toInt()

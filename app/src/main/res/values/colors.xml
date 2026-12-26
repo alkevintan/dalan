@@ -2,28 +2,62 @@
 <resources>
     <!-- Not themed: video overlays and thumbnail badges are the same in both modes. -->
     <color name="badge_bg">#CC000000</color>
+    <color name="badge_live">#FFBA1A1A</color>
     <color name="controls_scrim">#99000000</color>
 
-    <!-- Dark palette (brand: near-black #141414, tan #D2A86E). -->
-    <color name="dark_bg">@color/launcher_black</color>
-    <color name="dark_surface">#FF1E1E1E</color>
-    <color name="dark_text_primary">#FFFFFFFF</color>
-    <color name="dark_text_secondary">#FFAAAAAA</color>
-    <color name="dark_accent">@color/launcher_tan</color>
-    <color name="dark_skeleton">#FF2A2A2A</color>
-    <color name="dark_thumb_bg">#FF222222</color>
-    <color name="dark_link">#FF90CAF9</color>
-    <color name="dark_status">#FF000000</color>
+    <!-- Material 3 colour roles, generated from the icon's main teal #209090 (hue 197, tonal spot). -->
+    <color name="light_primary">#FF006A6A</color>
+    <color name="light_on_primary">#FFFFFFFF</color>
+    <color name="light_primary_container">#FF9CF1F0</color>
+    <color name="light_on_primary_container">#FF004F50</color>
+    <color name="light_secondary">#FF4A6363</color>
+    <color name="light_on_secondary">#FFFFFFFF</color>
+    <color name="light_secondary_container">#FFCCE8E7</color>
+    <color name="light_on_secondary_container">#FF324B4B</color>
+    <color name="light_error">#FFBA1A1A</color>
+    <color name="light_on_error">#FFFFFFFF</color>
+    <color name="light_error_container">#FFFFDAD6</color>
+    <color name="light_on_error_container">#FF93000A</color>
+    <color name="light_surface">#FFF4FBFA</color>
+    <color name="light_surface_container_lowest">#FFFFFFFF</color>
+    <color name="light_surface_container_low">#FFEFF5F4</color>
+    <color name="light_surface_container">#FFE9EFEE</color>
+    <color name="light_surface_container_high">#FFE3E9E9</color>
+    <color name="light_surface_container_highest">#FFDDE4E3</color>
+    <color name="light_on_surface">#FF161D1D</color>
+    <color name="light_on_surface_variant">#FF3F4948</color>
+    <color name="light_outline">#FF6F7979</color>
+    <color name="light_outline_variant">#FFBEC9C8</color>
+    <color name="light_inverse_surface">#FF2B3231</color>
+    <color name="light_inverse_on_surface">#FFECF2F1</color>
+    <color name="light_inverse_primary">#FF80D5D4</color>
 
-    <!-- Light palette. Accent #8A6328 is a darker tan: about 5.5:1 on white. -->
-    <color name="light_bg">#FFFAFAFA</color>
-    <color name="light_surface">#FFEFEFEF</color>
-    <color name="light_text_primary">#FF141414</color>
-    <color name="light_text_secondary">#FF5F5F5F</color>
-    <color name="light_accent">#FF8A6328</color>
-    <color name="light_skeleton">#FFE3E3E3</color>
-    <color name="light_thumb_bg">#FFE0E0E0</color>
-    <color name="light_link">#FF1565C0</color>
-    <!-- Below Android 6 the status bar icons cannot be dark, so keep that bar dark there (values-v23 overrides). -->
-    <color name="light_status">#FF757575</color>
+    <color name="dark_primary">#FF80D5D4</color>
+    <color name="dark_on_primary">#FF003737</color>
+    <color name="dark_primary_container">#FF004F50</color>
+    <color name="dark_on_primary_container">#FF9CF1F0</color>
+    <color name="dark_secondary">#FFB0CCCB</color>
+    <color name="dark_on_secondary">#FF1B3534</color>
+    <color name="dark_secondary_container">#FF324B4B</color>
+    <color name="dark_on_secondary_container">#FFCCE8E7</color>
+    <color name="dark_error">#FFFFB4AB</color>
+    <color name="dark_on_error">#FF690005</color>
+    <color name="dark_error_container">#FF93000A</color>
+    <color name="dark_on_error_container">#FFFFDAD6</color>
+    <color name="dark_surface">#FF0E1514</color>
+    <color name="dark_surface_container_lowest">#FF090F0F</color>
+    <color name="dark_surface_container_low">#FF161D1D</color>
+    <color name="dark_surface_container">#FF1A2121</color>
+    <color name="dark_surface_container_high">#FF252B2B</color>
+    <color name="dark_surface_container_highest">#FF2F3636</color>
+    <color name="dark_on_surface">#FFDDE4E3</color>
+    <color name="dark_on_surface_variant">#FFBEC9C8</color>
+    <color name="dark_outline">#FF889392</color>
+    <color name="dark_outline_variant">#FF3F4948</color>
+    <color name="dark_inverse_surface">#FFDDE4E3</color>
+    <color name="dark_inverse_on_surface">#FF2B3231</color>
+    <color name="dark_inverse_primary">#FF006A6A</color>
+
+    <!-- Below Android 6 the status bar icons cannot be dark, so that bar stays dark there (values-v23 overrides). -->
+    <color name="light_status">@color/light_inverse_surface</color>
 </resources>

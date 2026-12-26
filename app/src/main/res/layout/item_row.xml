@@ -1,60 +1,68 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The same content as item_card, laid out as a list row (phones, related videos). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="horizontal"
-    android:padding="6dp"
-    android:background="?android:attr/selectableItemBackground"
+    android:background="@drawable/card_bg"
     android:clickable="true"
-    android:focusable="true">
+    android:focusable="true"
+    android:orientation="horizontal"
+    android:padding="8dp">
 
     <FrameLayout
+        android:id="@+id/thumb_box"
         android:layout_width="160dp"
         android:layout_height="wrap_content">
 
         <com.aktivesolutions.dalan.ui.ThumbView
             android:id="@+id/thumb"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="?attr/dalanThumbBg"
-            android:scaleType="centerCrop" />
+            android:layout_height="wrap_content" />
 
         <TextView
             android:id="@+id/badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
-            android:layout_margin="3dp"
-            android:background="@color/badge_bg"
-            android:paddingLeft="3dp"
-            android:paddingRight="3dp"
+            android:layout_margin="6dp"
+            android:drawablePadding="4dp"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center_vertical"
+            android:paddingLeft="6dp"
+            android:paddingTop="2dp"
+            android:paddingRight="6dp"
+            android:paddingBottom="2dp"
             android:textColor="#FFFFFF"
-            android:textSize="10sp" />
+            android:textSize="12sp" />
     </FrameLayout>
 
     <LinearLayout
+        android:id="@+id/texts"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingLeft="8dp">
+        android:paddingLeft="12dp">
 
         <TextView
             android:id="@+id/title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:maxLines="3"
+            android:fontFamily="sans-serif-medium"
+            android:lineSpacingExtra="2sp"
+            android:maxLines="2"
             android:textColor="?attr/dalanTextPrimary"
-            android:textSize="13sp" />
+            android:textSize="14sp" />
 
         <TextView
             android:id="@+id/subtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="2"
             android:textColor="?attr/dalanTextSecondary"
-            android:textSize="11sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

@@ -47,7 +47,18 @@ if cmp -s "$OUT/dalan-$VER.apk" "$FDROID/repo/${PKG}_$CODE.apk"; then
   echo "$PKG $CODE is already in the registry"
 else
   cp fdroid/$PKG.yml "$FDROID/metadata/$PKG.yml"
+  # fdroidserver puts release notes in the index only for the newest entry under Builds, and moves every version that has no
+  # entry there to the archive. So list the versions the repo holds, oldest first, then this one.
+  AAPT="${BT%/}/aapt2"
+  {
+    echo "Builds:"
+    for f in $(ls "$FDROID/repo/${PKG}"_[0-9]*.apk 2>/dev/null | sort -V) "$OUT/dalan-$VER.apk"; do
+      "$AAPT" dump badging "$f" | sed -n "s/^package: .*versionCode='\([0-9]*\)' versionName='\([^']*\)'.*/  - versionName: '\2'\n    versionCode: \1\n    commit: v\2/p"
+    done
+    printf "CurrentVersion: '%s'\nCurrentVersionCode: %s\n" "$VER" "$CODE"
+  } >> "$FDROID/metadata/$PKG.yml"
   mkdir -p "$FDROID/metadata/$PKG/en-US/changelogs"
+  cp fdroid/icon.png "$FDROID/metadata/$PKG/en-US/icon.png" # fdroidserver cannot read the app's adaptive icon
   cp "$NOTES" "$FDROID/metadata/$PKG/en-US/changelogs/$CODE.txt"
   # The first release pins the signing key; later ones must match it.
   PIN=(); grep -q "^$PKG"$'\t' "$FDROID/pins.tsv" || PIN=(--pin-new "$PKG")

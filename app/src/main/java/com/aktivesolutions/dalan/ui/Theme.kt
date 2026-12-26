@@ -7,7 +7,6 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
-import android.widget.TextView
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Settings
 
@@ -71,10 +70,10 @@ fun Context.themeColor(attr: Int): Int {
     try { return a.getColor(0, 0) } finally { a.recycle() }
 }
 
-/** Resource id of the theme's borderless ripple (for icon buttons). */
-fun Context.borderlessRippleRes(): Int {
+/** Resource id of the theme's ripple for full-width rows. */
+fun Context.selectableRes(): Int {
     val tv = TypedValue()
-    theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+    theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
     return tv.resourceId
 }
 
@@ -83,13 +82,4 @@ fun Context.glyph(res: Int, color: Int): Drawable {
     val d = resources.getDrawable(res, theme).mutate()
     d.setTint(color)
     return d
-}
-
-/** Puts a 24dp glyph left of the text of a Button / TextView. */
-fun TextView.setStartGlyph(res: Int, color: Int = currentTextColor) {
-    val d = context.glyph(res, color)
-    val s = dp(context, 24)
-    d.setBounds(0, 0, s, s)
-    setCompoundDrawablesRelative(d, null, null, null)
-    compoundDrawablePadding = dp(context, 8)
 }

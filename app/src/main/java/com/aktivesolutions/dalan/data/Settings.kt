@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import android.preference.PreferenceManager
 import java.util.Locale
 
-/** Typed view over the default shared preferences (the same file the PreferenceActivity edits). */
+/** Typed view over the default shared preferences (the same file the settings screen edits). */
 class Settings(context: Context) {
     val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
 

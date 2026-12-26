@@ -7,28 +7,31 @@ It resolves streams with SmartTube's [MediaServiceCore](https://github.com/yulis
 and plays them through SmartTube's ExoPlayer fork, which handles DASH, HLS and YouTube's SABR protocol.
 No Google account or Google Play Services is needed (signing in is optional).
 
-- Package `com.aktivesolutions.dalan`, version 0.3.0
+- Package `com.aktivesolutions.dalan`, version 0.4.0
 - minSdk 21 (Android 5.0), targetSdk 25
 - Native code: `armeabi-v7a`. This runs on 32-bit ARM devices and on 64-bit ARM devices that can run
   32-bit apps, which is most of them before about 2023. It won't run on 64-bit-only devices or on x86.
 
 ## Features (0.1)
-- **Feeds that work without an account:** Music (the default when signed out; Home is the default when signed in), Gaming, News, Sports and Live. A Home tab
-  appears only when Home returns rows (it's empty when you aren't signed in). Feeds show rows of cards, or
-  a grid with infinite scroll.
+- **Feeds that work without an account:** Music (the default when signed out), Gaming, News, Sports and Live.
+  Feeds show rows of cards, or a grid (a list on phones) with infinite scroll.
 - **Sign in with a code:** Settings > Account shows a code to enter at `yt.be/activate` (the YouTube TV
-  device flow). Once signed in, Home, Subscriptions and History tabs appear. Sign out from the same place.
+  device flow). Once signed in, the destinations are Home (the default), Subscriptions, History and Topics,
+  which holds the five topic feeds as tabs. Sign out from the same place.
 - **Light and dark theme:** Settings > Appearance > Theme (System default, Light or Dark). System follows the
-  device's night mode on Android 10+ and is dark on older versions. The tan and near-black brand colours are
-  used for accents; the player video area stays black in both themes. A change applies when you return to the
+  device's night mode on Android 10+ and is dark on older versions. The Material 3 colour roles are generated from the
+  icon's teal (`#209090`); the player's video area and controls look the same in both themes. A change applies when you return to the
   app, with no restart.
-- **Skeleton loading:** feeds, channel pages, search and the player's info panel show placeholders shaped like
-  the content (rows of cards, a grid, title and related list) with a cheap alpha pulse instead of a spinner.
-- **Search** with suggestions, **channel pages** (an uploads grid) and **related videos**.
+- **Material 3 on phones, tablets and TV boxes:** the layout follows the window's width. Under 600dp: a bottom bar, lists
+  and bottom sheets. From 600dp: a navigation rail, a 3-column grid and dialogs. From 840dp: 4 columns and two-pane
+  settings. Remotes and keyboards get a visible focus outline.
+- **Loading:** one Material loading indicator, shown only when a load takes longer than 0.2 s.
+- **Search** from a bar that is always visible, with suggestions, **channel pages** (an uploads grid) and **related videos**.
 - **Player:**
   - Landscape: the video fills the screen. Portrait: a 16:9 player with the title, channel, views and
-    date, an expandable description and the related list below. Landscape split view: 65/35.
-  - Seek bar with buffered position and glyph controls: ±10 s, quality, captions (WebVTT; the icon fills when on),
+    date, an expandable description and the related list below. Leaving fullscreen in landscape puts the related videos in a pane beside the video.
+  - The title and channel of the tapped card show at once, before the video has loaded.
+  - Material slider as the seek bar, with the buffered part and a time bubble while dragging, and glyph controls: ±10 s, quality, captions (WebVTT; the icon fills when on),
     speed 0.5–2× (a text label) and fullscreen.
 - **Background audio** through a foreground service, with a MediaStyle notification and a MediaSession
   (lock-screen and media-key control). It handles audio focus and pauses when headphones are unplugged.
@@ -77,10 +80,10 @@ from other devices are welcome. Open an issue with the model, Android version an
 
 ## Architecture
 ```
-app (Kotlin, platform Activities + plain Views + RecyclerView)
+app (Kotlin, platform Activities + plain Views + RecyclerView + Material Components)
  |- data/Repo          Rx wrapper over YouTubeServiceManager (io -> main thread)
  |- ui/*               MainActivity, SearchActivity, ChannelActivity, PlayerActivity, SettingsActivity,
- |                     FeedView, ImageLoader (own: RGB_565, LruCache 1/8 heap, 4 workers, 20 MB disk cache)
+ |                     FeedView, SeekSlider, Ui (window size classes, shared widgets), ImageLoader (own: RGB_565, LruCache 1/8 heap, 4 workers, 20 MB disk cache)
  `- player/            PlaybackService (owns SimpleExoPlayer) + PlaybackController
                        MediaSourceBuilder  (port of SmartTube ExoMediaSourceFactory)
                        SourceOrder         (same decision order as SmartTube VideoLoaderController)
@@ -115,7 +118,8 @@ cp app/build/outputs/apk/release/app-release.apk Dalan-0.1.1.apk
 - **Gradle memory:** R8 needs about 2 GB of heap and 1 GB of metaspace. If your global limit is lower,
   pass `./gradlew -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=1g" ...`.
 - **Unit tests** (`app/src/test`, no network): URL parser, track policy, resume LRU, source order, error
-  recovery, image scaling.
+  recovery, image scaling. `ScreensTest` (Robolectric) starts every screen with the real layouts at phone and tablet sizes
+  in both themes; set `DALAN_SHOTS=<dir>` to save each one as a PNG.
 - **Instrumented smoke test** (`app/src/androidTest`, `ResolverSmokeTest`): resolves a public video and
   asserts `containsMedia()`. Run it by hand on a device.
 
@@ -130,7 +134,8 @@ cp app/build/outputs/apk/release/app-release.apk Dalan-0.1.1.apk
      no device runs those builds.
 
 Roll back with `~/fdroid-repo/bin/rollback <timestamp>`; devices that already updated need a fix with a higher
-`versionCode`. The registry's index doesn't carry release notes yet, so the update dialog says "No release notes".
+`versionCode`. `release.sh` lists the versions in the repo under `Builds:` in the registry's copy of the metadata: fdroidserver only
+publishes release notes for versions listed there, and archives the others.
 `app/src/test/resources/repo/` is a copy of the registry's public `entry.jar` and `index-v2.json`; recopy both if the
 repo key changes (and update `RepoIndex.FINGERPRINT`).
 
@@ -150,7 +155,7 @@ https://registry.aktivesolutions.com/repo?fingerprint=90A043263B2788E17BD12B9DAA
 ```
 Or sideload the APK from [GitHub Releases](https://github.com/alkevintan/dalan/releases), for example:
 ```
-adb install -r dalan-0.3.0.apk
+adb install -r dalan-0.4.0.apk
 ```
 Or copy it to the device (LocalSend, USB, a download) and open it with "Install unknown apps" allowed.
 

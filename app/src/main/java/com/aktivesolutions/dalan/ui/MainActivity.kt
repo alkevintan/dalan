@@ -1,74 +1,79 @@
 package com.aktivesolutions.dalan.ui
 
-import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
-import android.database.MatrixCursor
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.view.Menu
-import android.view.MenuItem
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.HorizontalScrollView
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.SearchView
-import android.widget.SimpleCursorAdapter
+import android.widget.ScrollView
 import com.aktivesolutions.dalan.R
-import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.ContentLanguage
+import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
+import com.google.android.material.R as MR
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.navigationrail.NavigationRailView
+import com.google.android.material.tabs.TabLayout
 import io.reactivex.disposables.Disposable
 
 /**
- * Browse screen with a search box (signed in: Home, Subscriptions and History tabs lead and Home is the default; signed out: Music is the default). Tabs are topic feeds that work without an account (Music, Gaming,
- * News, Sports, Live); Home is added in front only when it returns rows (a logged-out Home is empty by
- * design). The default tab is Music.
+ * Browse screen: a navigation rail (a bottom bar on phones), a search bar and the feed.
+ *
+ * Signed out, the destinations are the topic feeds that work without an account (Music is the default). Signed in, they are
+ * Home (the default), Subscriptions, History and Topics, which holds the topic feeds as tabs. A signed-out Home is empty by
+ * design; if it returns rows anyway it is offered too, and the topics fold into Topics to keep the bar at five items or fewer.
  */
 class MainActivity : ThemedActivity() {
-    private enum class Tab(val label: Int) {
-        HOME(R.string.home), SUBS(R.string.subscriptions), HISTORY(R.string.history), MUSIC(R.string.music), GAMING(R.string.gaming), NEWS(R.string.news),
-        SPORTS(R.string.sports), LIVE(R.string.live)
+    internal enum class Tab(val label: Int, val icon: Int, val topic: Boolean) {
+        HOME(R.string.home, R.drawable.ic_nav_home, false),
+        SUBS(R.string.subscriptions, R.drawable.ic_nav_subscriptions, false),
+        HISTORY(R.string.history, R.drawable.ic_nav_history, false),
+        MUSIC(R.string.music, R.drawable.ic_nav_music, true),
+        GAMING(R.string.gaming, R.drawable.ic_nav_gaming, true),
+        NEWS(R.string.news, R.drawable.ic_nav_news, true),
+        SPORTS(R.string.sports, R.drawable.ic_nav_sports, true),
+        LIVE(R.string.live, R.drawable.ic_nav_live, true);
+
+        val sections get() = this != SUBS && this != HISTORY
     }
 
     private lateinit var feed: FeedView
     private lateinit var mini: MiniPlayer
-    private lateinit var tabBar: LinearLayout
-    private val tabButtons = HashMap<Tab, Button>()
+    private lateinit var search: SearchField
+    private lateinit var shell: LinearLayout
+    private var nav: NavigationBarView? = null
+    private var topicTabs: TabLayout? = null
+    private var shellClass: WidthClass? = null
     private var tab = Tab.MUSIC
+    /** The topic that Topics opens: the last one looked at. */
+    private var lastTopic = Tab.MUSIC
+    private var homeShown = false
+    /** Set while the code (not the user) changes the selection. */
+    private var syncing = false
     private var filtersSeen = Filters.version
     private var languageSeen = ContentLanguage.version
     private var signedIn = false
     private val accountListener: () -> Unit = { onAccountChanged() }
     private var loadAction: Disposable? = null
     private var homeProbe: Disposable? = null
-    private var suggestAction: Disposable? = null
-    private val handler = Handler(Looper.getMainLooper())
-    private var suggestRunnable: Runnable? = null
-    private lateinit var suggestAdapter: SimpleCursorAdapter
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = getString(R.string.app_name)
-
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        tabBar = LinearLayout(this)
-        val scroll = HorizontalScrollView(this)
-        scroll.isHorizontalScrollBarEnabled = false
-        scroll.addView(tabBar)
         feed = FeedView(this)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(feed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        mini = MiniPlayer(this)
-        root.addView(mini.view)
-        setContentView(root)
+        search = SearchField(this) { startSearch(it) }
+        shell = LinearLayout(this)
+        setContentView(shell)
 
         val saved = savedInstanceState?.getString("tab")?.let { n -> Tab.values().firstOrNull { it.name == n } }
         signedIn = Repo.isSignedIn()
         tab = saved ?: defaultTab()
-        buildTabs()
+        savedInstanceState?.getString("topic")?.let { n -> Tab.values().firstOrNull { it.name == n && it.topic } }?.let { lastTopic = it }
+        updateDestinations()
         load()
         Repo.addAccountListener(accountListener)
         UpdateUi.autoCheck(this)
@@ -76,20 +81,124 @@ class MainActivity : ThemedActivity() {
 
     private fun defaultTab() = if (signedIn) Tab.HOME else Tab.MUSIC
 
-    /** Signed in: Home, Subscriptions and History are shown (Home first). Signed out: topic feeds plus a probed Home. */
-    private fun buildTabs() {
+    /** Works out which destinations exist for the account state, then rebuilds the navigation. */
+    private fun updateDestinations() {
         homeProbe?.dispose()
-        tabBar.removeAllViews()
-        tabButtons.clear()
-        for (t in Tab.values()) {
-            if (!signedIn && (t == Tab.HOME || t == Tab.SUBS || t == Tab.HISTORY)) continue
-            addTabButton(t)
-        }
         if (!signedIn) {
             if (tab == Tab.SUBS || tab == Tab.HISTORY) tab = Tab.MUSIC
-            if (tab == Tab.HOME) addTabButton(Tab.HOME) else probeHome()
+            homeShown = tab == Tab.HOME
+            if (!homeShown) probeHome()
+        } else homeShown = true
+        buildShell()
+    }
+
+    private val foldTopics get() = homeShown
+
+    /** Puts the navigation, search bar, feed and mini player together for the current window width. */
+    private fun buildShell() {
+        val wc = widthClass
+        val compact = wc == WidthClass.COMPACT
+        shell.removeAllViews()
+        (feed.parent as? ViewGroup)?.removeView(feed)
+        (search.bar.parent as? ViewGroup)?.removeView(search.bar)
+        if (shellClass != wc) { // the mini player's size depends on the width
+            if (shellClass != null) mini.onStop()
+            mini = MiniPlayer(this)
+            if (shellClass != null && visible) mini.onStart()
+            shellClass = wc
         }
-        updateTabs()
+        (mini.view.parent as? ViewGroup)?.removeView(mini.view)
+
+        val top = row(this)
+        top.setPadding(edgeMargin, dp(this, 8), edgeMargin - dp(this, 12), dp(this, 8))
+        val barBox = FrameLayout(this)
+        search.bar.maxWidth = dp(this, 720)
+        barBox.addView(search.bar, FrameLayout.LayoutParams(MATCH, dp(this, 48)))
+        top.addView(barBox, LinearLayout.LayoutParams(0, dp(this, 48), 1f))
+        val btn = { LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)) }
+        top.addView(iconButton(this, R.drawable.ic_refresh, R.string.refresh) { load() }, btn().apply { leftMargin = dp(this@MainActivity, 4) })
+        top.addView(iconButton(this, R.drawable.ic_settings, R.string.settings) { startActivity(Intent(this, SettingsActivity::class.java)) },
+            btn().apply { leftMargin = dp(this@MainActivity, 4) })
+
+        val tabs = if (foldTopics) buildTopicTabs(compact) else null
+        topicTabs = tabs
+        val content = column(this)
+        content.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
+        if (tabs != null) content.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
+        content.addView(feed, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        content.addView(mini.view, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        if (compact) {
+            shell.orientation = LinearLayout.VERTICAL
+            val bar = BottomNavigationView(this)
+            bar.setBackgroundColor(themeColor(MR.attr.colorSurfaceContainer))
+            fillNav(bar)
+            shell.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            shell.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP))
+        } else {
+            shell.orientation = LinearLayout.HORIZONTAL
+            val rail = NavigationRailView(this)
+            rail.menuGravity = Gravity.TOP
+            val logo = FrameLayout(this)
+            logo.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_launcher)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(dp(this, 40), dp(this, 40)))
+            rail.addHeaderView(logo)
+            fillNav(rail)
+            // Phones in landscape are too low for every item.
+            val scroll = ScrollView(this)
+            scroll.isFillViewport = true
+            scroll.isVerticalScrollBarEnabled = false
+            scroll.addView(rail, ViewGroup.LayoutParams(dp(this, 96), WRAP))
+            shell.addView(scroll, LinearLayout.LayoutParams(dp(this, 96), MATCH))
+            shell.addView(content, LinearLayout.LayoutParams(0, MATCH, 1f))
+        }
+        syncSelection()
+    }
+
+    private fun fillNav(v: NavigationBarView) {
+        nav = v
+        v.contentDescription = getString(R.string.destinations)
+        v.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+        val items = when {
+            !foldTopics -> Tab.values().filter { it.topic }
+            signedIn -> listOf(Tab.HOME, Tab.SUBS, Tab.HISTORY)
+            else -> listOf(Tab.HOME)
+        }
+        items.forEachIndexed { i, t -> v.menu.add(0, t.ordinal + 1, i, t.label).setIcon(t.icon) }
+        if (foldTopics) v.menu.add(0, TOPICS_ID, items.size, R.string.topics).setIcon(R.drawable.ic_nav_topics)
+        v.setOnItemSelectedListener { item ->
+            if (!syncing) select(if (item.itemId == TOPICS_ID) lastTopic else Tab.values()[item.itemId - 1])
+            true
+        }
+        v.setOnItemReselectedListener { if (!syncing) feed.scrollToTop() }
+    }
+
+    private fun buildTopicTabs(compact: Boolean): TabLayout {
+        val tl = TabLayout(this)
+        tl.setBackgroundColor(0)
+        tl.tabMode = TabLayout.MODE_SCROLLABLE
+        tl.setPadding(if (compact) 0 else edgeMargin - dp(this, 16), 0, 0, 0)
+        for (t in Tab.values()) if (t.topic) tl.addTab(tl.newTab().setText(t.label).setTag(t), false)
+        tl.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(x: TabLayout.Tab) { if (!syncing) select(x.tag as Tab) }
+            override fun onTabUnselected(x: TabLayout.Tab) {}
+            override fun onTabReselected(x: TabLayout.Tab) { if (!syncing) feed.scrollToTop() }
+        })
+        return tl
+    }
+
+    /** Shows [tab] as selected in the navigation and the topic tabs. */
+    private fun syncSelection() {
+        syncing = true
+        if (tab.topic) lastTopic = tab
+        nav?.selectedItemId = if (tab.topic && foldTopics) TOPICS_ID else tab.ordinal + 1
+        topicTabs?.let { tl ->
+            tl.visibility = if (tab.topic) View.VISIBLE else View.GONE
+            for (i in 0 until tl.tabCount) tl.getTabAt(i)?.let { if (it.tag == tab && !it.isSelected) it.select() }
+        }
+        syncing = false
     }
 
     private fun onAccountChanged() {
@@ -99,7 +208,7 @@ class MainActivity : ThemedActivity() {
         val valid = if (now) true else tab != Tab.HOME && tab != Tab.SUBS && tab != Tab.HISTORY
         // Signing in: land on Home. Signing out: only move if the current tab vanished.
         if (now || !valid) tab = defaultTab()
-        buildTabs()
+        updateDestinations()
         load()
     }
 
@@ -111,23 +220,16 @@ class MainActivity : ThemedActivity() {
         val wasSignedIn = signedIn
         onAccountChanged()
         // onAccountChanged() already reloaded if the account changed; otherwise reload for the new language.
-        if (languageChanged && wasSignedIn == signedIn) { buildTabs(); load() }
+        if (languageChanged && wasSignedIn == signedIn) { updateDestinations(); load() }
         if (filtersSeen != Filters.version) { filtersSeen = Filters.version; feed.reapplyFilters() }
     }
 
-    private fun addTabButton(t: Tab) {
-        val b = Button(this, null, android.R.attr.borderlessButtonStyle).apply { setText(t.label); setOnClickListener { select(t) } }
-        tabButtons[t] = b
-        // Home goes first, the rest keep their enum order.
-        tabBar.addView(b, if (t == Tab.HOME) 0 else tabBar.childCount, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        updateTabs()
-    }
-
-    /** Shows the Home tab only if Home actually returns rows (it is empty when logged out). */
+    /** Offers Home only if it actually returns rows (it is empty when logged out). */
     private fun probeHome() {
         homeProbe = Repo.home().subscribe({ groups ->
-            if (groups.any { !it.mediaItems.isNullOrEmpty() }) {
-                if (Tab.HOME !in tabButtons) addTabButton(Tab.HOME)
+            if (!homeShown && groups.any { !it.mediaItems.isNullOrEmpty() }) {
+                homeShown = true
+                buildShell()
                 homeProbe?.dispose()
             }
         }, { })
@@ -136,34 +238,27 @@ class MainActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("tab", tab.name)
+        outState.putString("topic", lastTopic.name)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        search.close() // its panel sits where the bar was
+        if (widthClass != shellClass) buildShell()
         feed.updateSpan()
     }
 
     private fun select(t: Tab) {
         if (t == tab) { feed.scrollToTop(); return }
         tab = t
-        updateTabs()
+        syncSelection()
         load()
-    }
-
-    private fun updateTabs() {
-        val on = themeColor(R.attr.dalanAccent)
-        val off = themeColor(R.attr.dalanTextPrimary)
-        for ((t, b) in tabButtons) {
-            val sel = t == tab
-            b.setTextColor(if (sel) on else off)
-            b.setTypeface(null, if (sel) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
     }
 
     private fun load() {
         loadAction?.dispose()
         feed.filterEnabled = tab != Tab.HISTORY // watch history is a record: never hide anything in it
-        feed.showLoading(sections = tab != Tab.SUBS && tab != Tab.HISTORY)
+        feed.showLoading()
         val source = when (tab) {
             Tab.HOME -> Repo.home()
             Tab.SUBS -> Repo.subscriptions()
@@ -175,74 +270,29 @@ class MainActivity : ThemedActivity() {
             Tab.LIVE -> Repo.live()
         }
         loadAction = source.subscribe(
-            { groups -> feed.showGroups(groups, sections = tab != Tab.SUBS && tab != Tab.HISTORY) },
+            { groups -> feed.showGroups(groups, sections = tab.sections) },
             { e -> feed.showError(e.message) { load() } },
         )
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.main, menu)
-        // The action bar draws its icons in the bar's own text colour (dark on the light theme).
-        val iconColor = (actionBar?.themedContext ?: this).themeColor(android.R.attr.textColorPrimary)
-        for (i in 0 until menu.size()) menu.getItem(i).icon = menu.getItem(i).icon?.mutate()?.also { it.setTint(iconColor) }
-        val searchView = menu.findItem(R.id.action_search).actionView as SearchView
-        searchView.queryHint = getString(R.string.search_hint)
-        suggestAdapter = SimpleCursorAdapter(this, android.R.layout.simple_list_item_1, null, arrayOf("q"), intArrayOf(android.R.id.text1), 0)
-        searchView.suggestionsAdapter = suggestAdapter
-        searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(query: String): Boolean {
-                startSearch(query); searchView.clearFocus(); return true
-            }
-
-            override fun onQueryTextChange(newText: String): Boolean {
-                scheduleSuggest(newText); return true
-            }
-        })
-        searchView.setOnSuggestionListener(object : SearchView.OnSuggestionListener {
-            override fun onSuggestionSelect(position: Int) = false
-            override fun onSuggestionClick(position: Int): Boolean {
-                val c = suggestAdapter.cursor
-                if (c != null && c.moveToPosition(position)) startSearch(c.getString(c.getColumnIndexOrThrow("q")))
-                return true
-            }
-        })
-        return true
-    }
-
     private fun startSearch(q: String) {
-        if (q.isBlank()) return
-        startActivity(Intent(this, SearchActivity::class.java).putExtra(SearchActivity.EXTRA_QUERY, q.trim()))
+        startActivity(Intent(this, SearchActivity::class.java).putExtra(SearchActivity.EXTRA_QUERY, q))
     }
 
-    private fun scheduleSuggest(text: String) {
-        suggestRunnable?.let { handler.removeCallbacks(it) }
-        suggestAction?.dispose()
-        if (text.length < 2) { suggestAdapter.changeCursor(null); return }
-        val r = Runnable {
-            suggestAction = Repo.suggest(text).subscribe({ tags ->
-                val c = MatrixCursor(arrayOf("_id", "q"))
-                tags.take(8).forEachIndexed { i, t -> c.addRow(arrayOf(i, t)) }
-                suggestAdapter.changeCursor(c)
-            }, { })
-        }
-        suggestRunnable = r
-        handler.postDelayed(r, 250)
-    }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (!search.close()) super.onBackPressed() }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        R.id.action_refresh -> { load(); true }
-        R.id.action_settings -> { startActivity(Intent(this, SettingsActivity::class.java)); true }
-        else -> super.onOptionsItemSelected(item)
-    }
+    private var visible = false
 
-    override fun onStart() { super.onStart(); mini.onStart() }
+    override fun onStart() { super.onStart(); visible = true; mini.onStart() }
 
-    override fun onStop() { mini.onStop(); super.onStop() }
+    override fun onStop() { visible = false; mini.onStop(); super.onStop() }
 
     override fun onDestroy() {
         Repo.removeAccountListener(accountListener)
-        loadAction?.dispose(); homeProbe?.dispose(); suggestAction?.dispose(); feed.dispose()
-        suggestRunnable?.let { handler.removeCallbacks(it) }
+        loadAction?.dispose(); homeProbe?.dispose(); search.dispose(); feed.dispose()
         super.onDestroy()
     }
+
+    private companion object { const val TOPICS_ID = 100 }
 }

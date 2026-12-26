@@ -5,24 +5,19 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
-import android.content.res.ColorStateList
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.player.PlaybackService
 import com.google.android.exoplayer2.C
 import com.google.android.exoplayer2.Player
+import com.google.android.material.progressindicator.LinearProgressIndicator
 
 /**
  * "Now playing" bar shown at the bottom of browse screens while a Dalan session exists. It only binds to a
@@ -31,11 +26,14 @@ import com.google.android.exoplayer2.Player
  */
 class MiniPlayer(private val activity: Activity) {
     val view: View
-    private val thumb = ImageView(activity)
-    private val titleView = TextView(activity)
-    private val authorView = TextView(activity)
-    private val playPause = ImageButton(activity)
-    private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal)
+    private val compact = activity.widthClass == WidthClass.COMPACT
+    private val thumbW = dp(activity, if (compact) 80 else 100)
+    private val thumbH = thumbW * 9 / 16
+    private val thumb = ThumbView(activity).apply { cornerDp = 8 }
+    private val titleView = text(activity, 14f, medium = true).apply { oneLine() }
+    private val authorView = text(activity, 12f, activity.themeColor(R.attr.dalanTextSecondary)).apply { oneLine() }
+    private val playPause = iconButton(activity, R.drawable.ic_play, R.string.play_pause, activity.themeColor(R.attr.dalanTextPrimary)) { togglePlay() }
+    private val progress = LinearProgressIndicator(activity)
     private val handler = Handler(Looper.getMainLooper())
 
     private var service: PlaybackService? = null
@@ -65,57 +63,30 @@ class MiniPlayer(private val activity: Activity) {
         val ctx: Context = activity
         val bar = FrameLayout(ctx)
         bar.setBackgroundColor(ctx.themeColor(R.attr.dalanSurface))
-        bar.isClickable = true
-        bar.setOnClickListener {
+        val row = row(ctx)
+        row.setBackgroundResource(ctx.selectableRes())
+        row.isFocusable = true
+        row.actAsButton()
+        row.setOnClickListener {
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         }
-
-        val row = LinearLayout(ctx)
-        row.gravity = Gravity.CENTER_VERTICAL
-        thumb.setBackgroundColor(ctx.themeColor(R.attr.dalanThumbBg))
-        thumb.scaleType = ImageView.ScaleType.CENTER_CROP
-        row.addView(thumb, LinearLayout.LayoutParams(dp(ctx, 114), dp(ctx, 64)))
-
-        val texts = LinearLayout(ctx)
-        texts.orientation = LinearLayout.VERTICAL
-        texts.setPadding(dp(ctx, 12), 0, dp(ctx, 8), 0)
-        titleView.setTextColor(ctx.themeColor(R.attr.dalanTextPrimary)); titleView.textSize = 14f
-        titleView.maxLines = 1; titleView.ellipsize = TextUtils.TruncateAt.END
-        authorView.setTextColor(ctx.themeColor(R.attr.dalanTextSecondary)); authorView.textSize = 12f
-        authorView.maxLines = 1; authorView.ellipsize = TextUtils.TruncateAt.END
+        val side = if (compact) dp(ctx, 8) else ctx.edgeMargin
+        row.setPadding(side, dp(ctx, 4), if (compact) dp(ctx, 4) else ctx.edgeMargin - dp(ctx, 12), 0)
+        row.addView(thumb, LinearLayout.LayoutParams(thumbW, thumbH))
+        val texts = column(ctx)
         texts.addView(titleView); texts.addView(authorView)
-        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-        val iconColor = ctx.themeColor(R.attr.dalanTextPrimary)
-        fun button(icon: Int, desc: Int, onClick: () -> Unit) = playPauseLike(ctx, icon, ctx.getString(desc), iconColor, onClick)
-        playPause.apply {
-            setImageResource(R.drawable.ic_play)
-            imageTintList = ColorStateList.valueOf(iconColor)
-            setBackgroundResource(ctx.borderlessRippleRes())
-            contentDescription = ctx.getString(R.string.play_pause)
-            setOnClickListener { togglePlay() }
-        }
-        row.addView(playPause, LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 64)))
-        row.addView(
-            button(R.drawable.ic_close, R.string.close) { close() },
-            LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 64))
-        )
-        bar.addView(row, FrameLayout.LayoutParams(-1, dp(ctx, 64)))
+        row.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(ctx, 12); rightMargin = dp(ctx, 8) })
+        row.addView(playPause, LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)))
+        row.addView(iconButton(ctx, R.drawable.ic_close, R.string.close) { close() }, LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)))
+        bar.addView(row, FrameLayout.LayoutParams(MATCH, dp(ctx, if (compact) 64 else 72)))
 
         progress.max = 1000
-        progress.progressTintList = ColorStateList.valueOf(ctx.themeColor(R.attr.dalanAccent))
-        progress.progressBackgroundTintList = ColorStateList.valueOf(ctx.themeColor(R.attr.dalanSkeleton))
-        bar.addView(progress, FrameLayout.LayoutParams(-1, dp(ctx, 2), Gravity.TOP))
+        progress.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        bar.addView(progress, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
 
         bar.visibility = View.GONE
         view = bar
         view.layoutParams = ViewGroup.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-
-    private fun playPauseLike(ctx: Context, icon: Int, desc: String, tint: Int, onClick: () -> Unit) = ImageButton(ctx).apply {
-        setImageResource(icon); imageTintList = ColorStateList.valueOf(tint)
-        setBackgroundResource(ctx.borderlessRippleRes()); contentDescription = desc
-        setOnClickListener { onClick() }
     }
 
     fun onStart() {
@@ -165,10 +136,10 @@ class MiniPlayer(private val activity: Activity) {
         authorView.text = c.metadata?.author ?: c.formatInfo?.author ?: ""
         if (id != shownId) {
             shownId = id
-            ImageLoader.load(thumb, "https://i.ytimg.com/vi/$id/mqdefault.jpg", dp(activity, 114), dp(activity, 64))
+            ImageLoader.load(thumb, "https://i.ytimg.com/vi/$id/mqdefault.jpg", thumbW, thumbH)
         }
         val playing = s.player.playWhenReady && s.player.playbackState != Player.STATE_ENDED
-        playPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        playPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         if (view.visibility != View.VISIBLE) {
             view.visibility = View.VISIBLE
             handler.removeCallbacks(ticker)
@@ -180,6 +151,7 @@ class MiniPlayer(private val activity: Activity) {
     private fun updateProgress() {
         val p = service?.player ?: return
         val dur = p.duration
-        progress.progress = if (dur != C.TIME_UNSET && dur > 0) (p.currentPosition * 1000 / dur).toInt().coerceIn(0, 1000) else 0
+        val v = if (dur != C.TIME_UNSET && dur > 0) (p.currentPosition * 1000 / dur).toInt().coerceIn(0, 1000) else 0
+        progress.setProgressCompat(v, false)
     }
 }

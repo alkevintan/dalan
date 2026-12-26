@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 Expressive wavy progress; 1.13.0 has the wave attributes but no ready-made style. -->
+<com.google.android.material.progressindicator.CircularProgressIndicator xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:indeterminate="true"
+    app:indicatorSize="48dp"
+    app:indicatorTrackGapSize="4dp"
+    app:trackThickness="4dp"
+    app:waveAmplitude="1.6dp"
+    app:waveSpeed="15dp"
+    app:wavelength="15dp" />

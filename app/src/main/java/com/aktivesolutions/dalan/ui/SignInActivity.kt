@@ -1,21 +1,22 @@
 package com.aktivesolutions.dalan.ui
 
-import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Repo
+import com.google.android.material.R as MR
+import com.google.android.material.button.MaterialButton
 import io.reactivex.disposables.Disposable
 
 /**
@@ -25,9 +26,12 @@ import io.reactivex.disposables.Disposable
  */
 class SignInActivity : ThemedActivity() {
     private lateinit var codeView: TextView
-    private lateinit var progress: ProgressBar
+    private lateinit var progress: View
     private lateinit var status: TextView
-    private lateinit var retry: Button
+    private lateinit var retry: MaterialButton
+    private lateinit var body: LinearLayout
+    private lateinit var intro: LinearLayout
+    private lateinit var card: LinearLayout
     private var action: Disposable? = null
     private var gotCode = false
 
@@ -35,54 +39,74 @@ class SignInActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         title = getString(R.string.signin_title)
 
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        col.gravity = Gravity.CENTER_HORIZONTAL
-        val pad = dp(this, 24)
-        col.setPadding(pad, pad, pad, pad)
-
-        fun lp(top: Int = 0) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { topMargin = dp(this@SignInActivity, top); gravity = Gravity.CENTER_HORIZONTAL }
-
-        col.addView(TextView(this).apply {
-            setText(R.string.signin_instructions); textSize = 24f; gravity = Gravity.CENTER
-            maxWidth = dp(this@SignInActivity, 640)
-        }, lp())
-        col.addView(TextView(this).apply {
-            setText(R.string.signin_url); textSize = 32f; gravity = Gravity.CENTER; setTypeface(null, Typeface.BOLD)
-        }, lp(16))
-        codeView = TextView(this).apply {
-            textSize = 56f; typeface = Typeface.MONOSPACE; setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER; setTextIsSelectable(true); letterSpacing = 0.05f
-        }
-        col.addView(codeView, lp(32))
-        progress = ProgressBar(this).apply { isIndeterminate = true }
-        col.addView(progress, lp(32))
-        status = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER; setTextColor(themeColor(R.attr.dalanTextSecondary)) }
-        col.addView(status, lp(8))
-        retry = Button(this).apply { setText(R.string.retry); setStartGlyph(R.drawable.ic_refresh); setOnClickListener { start() } }
-        col.addView(retry, lp(16))
-
+        intro = column(this)
+        intro.addView(text(this, 24f).apply { setText(R.string.signin_instructions); setLineSpacing(dp(context, 4).toFloat(), 1f) })
+        val buttons = row(this)
         val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://yt.be/activate"))
         if (browser.resolveActivity(packageManager) != null) {
-            col.addView(Button(this).apply {
-                setText(R.string.signin_open_browser)
-                setStartGlyph(R.drawable.ic_open_in_new)
-                setOnClickListener { try { startActivity(browser) } catch (_: Exception) { } }
-            }, lp(16))
+            buttons.addView(tonalButton(this, getString(R.string.signin_open_browser), R.drawable.ic_open_in_new) {
+                try { startActivity(browser) } catch (_: Exception) { }
+            }, LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { rightMargin = dp(this@SignInActivity, 8) })
         }
-        col.addView(Button(this).apply { setText(R.string.cancel); setOnClickListener { finish() } }, lp(8))
+        val cancel = textButton(this, getString(R.string.cancel)) { finish() }
+        // Without the browser button its text lines up with the instructions.
+        buttons.addView(cancel, LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { if (buttons.childCount == 0) leftMargin = -cancel.paddingLeft })
+        intro.addView(buttons, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(this@SignInActivity, 24) })
 
+        card = column(this)
+        card.gravity = Gravity.CENTER_HORIZONTAL
+        card.background = GradientDrawable().apply { cornerRadius = dp(this@SignInActivity, 28).toFloat(); setColor(themeColor(MR.attr.colorSurfaceContainerHigh)) }
+        card.setPadding(dp(this, 16), dp(this, 32), dp(this, 16), dp(this, 32))
+        card.addView(text(this, 22f, themeColor(R.attr.dalanAccent)).apply { setText(R.string.signin_url); gravity = Gravity.CENTER })
+        codeView = text(this, 44f).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            gravity = Gravity.CENTER; setTextIsSelectable(true); maxLines = 1
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 24, 44, 2, android.util.TypedValue.COMPLEX_UNIT_SP)
+        }
+        card.addView(codeView, LinearLayout.LayoutParams(MATCH, dp(this, 64)).apply { topMargin = dp(this@SignInActivity, 16); bottomMargin = dp(this@SignInActivity, 16) })
+        val wait = row(this)
+        progress = inflate(this, R.layout.progress_wavy_circular, wait)
+        wait.addView(progress)
+        status = text(this, 14f, themeColor(R.attr.dalanTextSecondary))
+        wait.addView(status, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(this@SignInActivity, 12) })
+        card.addView(wait, LinearLayout.LayoutParams(WRAP, WRAP))
+        retry = tonalButton(this, getString(R.string.retry), R.drawable.ic_refresh) { start() }
+        card.addView(retry, LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { topMargin = dp(this@SignInActivity, 16) })
+
+        body = LinearLayout(this)
+        arrange()
+        // Vertically centred when it fits, scrolls otherwise (small screens / landscape).
         val sv = ScrollView(this)
         sv.isFillViewport = true
-        // Vertically centred when it fits, scrolls otherwise (small screens / landscape).
-        val wrap = LinearLayout(this)
-        wrap.gravity = Gravity.CENTER
-        wrap.addView(col, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        sv.addView(wrap, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        setContentView(sv)
+        sv.addView(body, ViewGroup.LayoutParams(MATCH, MATCH))
+        val root = column(this)
+        root.addView(TopBar(this) { finish() }.apply { title.setText(R.string.signin_title) })
+        root.addView(sv, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        setContentView(root)
 
         start()
+    }
+
+    /** Instructions next to the code, or above it on phones. */
+    private fun arrange() {
+        val wide = widthClass != WidthClass.COMPACT
+        body.removeAllViews()
+        body.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        body.gravity = Gravity.CENTER
+        val m = if (wide) dp(this, 32) else edgeMargin
+        body.setPadding(m, dp(this, 8), m, dp(this, 24))
+        if (wide) {
+            body.addView(intro, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(this@SignInActivity, 32) })
+            body.addView(card, LinearLayout.LayoutParams(0, WRAP, 1f))
+        } else {
+            body.addView(intro, LinearLayout.LayoutParams(MATCH, WRAP))
+            body.addView(card, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(this@SignInActivity, 32) })
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        arrange()
     }
 
     private fun start() {
@@ -94,12 +118,7 @@ class SignInActivity : ThemedActivity() {
         retry.visibility = View.GONE
         status.setText(R.string.loading)
         action = Repo.signIn().subscribe(
-            { code ->
-                gotCode = true
-                codeView.text = code
-                codeView.visibility = View.VISIBLE
-                status.setText(R.string.signin_waiting)
-            },
+            { code -> showCode(code) },
             { _ ->
                 showError()
             },
@@ -113,6 +132,13 @@ class SignInActivity : ThemedActivity() {
                 finish()
             },
         )
+    }
+
+    internal fun showCode(code: String) {
+        gotCode = true
+        codeView.text = code
+        codeView.visibility = View.VISIBLE
+        status.setText(R.string.signin_waiting)
     }
 
     private fun showError() {

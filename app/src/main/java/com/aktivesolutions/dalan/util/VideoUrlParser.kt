@@ -66,7 +66,7 @@ object VideoUrlParser {
             if (part.isEmpty()) continue
             val k = part.substringBefore('=')
             val v = part.substringAfter('=', "")
-            out.putIfAbsent(k, v)
+            if (k !in out) out[k] = v
         }
         return out
     }
