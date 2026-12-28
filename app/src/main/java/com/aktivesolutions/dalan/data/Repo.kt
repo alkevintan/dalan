@@ -67,6 +67,10 @@ object Repo {
     fun channelTab(tab: MediaGroup): Observable<MediaGroup> =
         ui(content.getChannelTabObserve(tab).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
+    /** What a channel has for [q]: videos, Shorts, streams and playlists mixed. */
+    fun channelSearch(channelId: String, q: String): Observable<MediaGroup> =
+        ui(content.getChannelSearchObserve(channelId, q).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
     fun group(item: MediaItem): Observable<MediaGroup> =
         ui(content.getGroupObserve(item).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 

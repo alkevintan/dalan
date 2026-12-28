@@ -438,7 +438,7 @@ class YouTubeContentService implements ContentService {
     public MediaGroup getChannelSearch(String channelId, String query) {
         checkSigned();
 
-        return getBrowseService2().getChannelSearch(channelId, query);
+        return getBrowseService2().getChannelSearch(UtilsService.canonicalChannelId(channelId), query) /* DALAN: canonical id */;
     }
 
     @Override

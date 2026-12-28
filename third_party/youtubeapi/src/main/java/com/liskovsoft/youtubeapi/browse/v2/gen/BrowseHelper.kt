@@ -87,6 +87,8 @@ internal fun TabRenderer.getChannelTabName(): String? = getParams()?.let { p -> 
 internal fun BrowseResult.getChannelTabs(): List<TabRenderer> = getTabs()?.filterNotNull()?.filter { it.getChannelTabName() != null && it.getBrowseId() != null }.orEmpty()
 /** DALAN: YouTube answers with the Home tab when a channel lacks the requested one, so check which one came. */
 internal fun BrowseResult.getLoadedChannelTab(name: String?): TabRenderer? = getChannelTabs().firstOrNull { it.content != null && it.getChannelTabName() == name }
+/** DALAN: the results of a search in a channel. Null for a channel without search (music): YouTube answers with its Home tab. */
+internal fun BrowseResult.getChannelSearchTab(): TabRenderer? = getTabs()?.firstOrNull { it?.content != null && it.getParams()?.startsWith("EgZzZWFyY2") == true }
 internal fun TabRenderer.hasNewContent(): Boolean = presentationStyle?.style == TAB_STYLE_NEW_CONTENT
 internal fun TabRenderer.getNestedShelves(): List<ShelfListWrapper?>? = getListRenderer()?.getNestedShelves()
 internal fun TabRenderer.getSections(): List<RichSectionRenderer?>? = getGridRenderer()?.getSections()

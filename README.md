@@ -32,6 +32,8 @@ No Google account or Google Play Services is needed (signing in is optional).
 - **Channel tabs:** Videos, Shorts, Live, Playlists, Releases and Podcasts, whichever the channel has. Playlists, releases and podcasts
   open as a list with Play all. Music channels that YouTube gives no tabs show their uploads.
   Long-press any video and choose View channel to go there, also from search results and related videos.
+- **Search in a channel:** the search button on a channel page finds that channel's videos, Shorts, streams and playlists.
+  Music channels without tabs have no search.
 - **Player:**
   - Landscape: the video fills the screen. Portrait: a 16:9 player with the title, channel, views and
     date, an expandable description and the related list below. Leaving fullscreen in landscape puts the related videos in a pane beside the video.

@@ -1,5 +1,6 @@
 package com.aktivesolutions.dalan.ui
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
@@ -33,6 +34,7 @@ class ChannelActivity : ThemedActivity() {
     private var filtersSeen = Filters.version
     private lateinit var top: TopBar
     private lateinit var share: View
+    private lateinit var search: View
     private var avatar: View? = null
     private lateinit var playAll: View
     private var playlist: MediaGroup? = null
@@ -61,6 +63,12 @@ class ChannelActivity : ThemedActivity() {
         playAll = tonalButton(this, getString(R.string.playlist_play_all), R.drawable.ic_play) { playAll() }
         playAll.visibility = View.GONE // until there is something to play
         if (isPlaylist) top.addView(playAll, LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 8) })
+        search = iconButton(this, R.drawable.ic_search, R.string.search_channel) {
+            startActivity(Intent(this, SearchActivity::class.java).putExtra(SearchActivity.EXTRA_CHANNEL_ID, channelId)
+                .putExtra(SearchActivity.EXTRA_CHANNEL_NAME, top.title.text.toString()))
+        }
+        search.visibility = View.GONE // until the tabs are there: a channel without them has no search either
+        top.addView(search, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 4) })
         share = iconButton(this, R.drawable.ic_share, R.string.share) { shareLink()?.let { ShareUi.send(this, it, top.title.text.toString()) } }
         share.visibility = if (shareLink() != null) View.VISIBLE else View.GONE
         top.addView(share, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 4); rightMargin = -dp(this@ChannelActivity, 12) })
@@ -198,6 +206,7 @@ class ChannelActivity : ThemedActivity() {
         tabs.removeAllTabs()
         for (p in pages) tabs.addTab(tabs.newTab().setText(p.tab.label).setTag(p), false)
         tabs.visibility = View.VISIBLE
+        search.visibility = View.VISIBLE
         tabs.getTabAt(pages.indexOf(first))!!.select()
     }
 

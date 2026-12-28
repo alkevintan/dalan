@@ -39,5 +39,19 @@ class DalanChannelTabsTest {
         assertEquals(2, p.getLoadedChannelTab("playlists")?.getItems()?.size)
     }
 
+    /** As returned on 2026-12-28: one section per result, then the token of the next page. */
+    @Test fun searchResults() {
+        val results = """{"itemSectionRenderer":{"contents":[{"videoRenderer":{"videoId":"a"}}]}},{"itemSectionRenderer":{"contents":[{"playlistRenderer":{"playlistId":"PLx"}}]}},
+            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}"""
+        fun search(sections: String) = Gson().fromJson("""{"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"title":"Videos","endpoint":{"browseEndpoint":{"browseId":"UCx","params":"EgZ2aWRlb3PyBgQKAjoA"}}}},
+            {"expandableTabRenderer":{"title":"Suchen","selected":true,"endpoint":{"browseEndpoint":{"browseId":"UCx","params":"EgZzZWFyY2jyBgQKAloA"}},"content":{"sectionListRenderer":{"contents":[$sections]}}}}]}}}""", BrowseResult::class.java)
+        val tab = search(results).getChannelSearchTab()
+        assertEquals(2, tab?.getItems()?.size)
+        assertEquals("next", tab?.getContinuationToken())
+        val none = search("""{"itemSectionRenderer":{"contents":[{"messageRenderer":{"text":{"runs":[{"text":"no content"}]}}}]}}""").getChannelSearchTab()
+        assertNull(none?.getContinuationToken())
+        assertNull("a channel without search answers with Home", page("Übersicht").getChannelSearchTab())
+    }
+
     @Test fun pageWithoutTabs() = assertEquals(0, Gson().fromJson("{}", BrowseResult::class.java).getChannelTabs().size)
 }

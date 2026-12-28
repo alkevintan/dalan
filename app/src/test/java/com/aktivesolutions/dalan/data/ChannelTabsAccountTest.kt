@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 
 /**
- * Channel tabs come from YouTube's WEB client, which rejects the account's TV credentials: signed in, 0.6.0 got no tabs. So these requests
+ * Channel tabs and channel search come from YouTube's WEB client, which rejects the account's TV credentials: signed in, 0.6.0 got no tabs. So these requests
  * must be marked to go out without them.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -46,6 +46,7 @@ class ChannelTabsAccountTest {
         val s = service()
         try { service.getMethod("getChannelTabs", String::class.java).invoke(s, "UCx") } catch (_: Exception) { }
         try { service.getMethod("getChannelTab", MediaGroup::class.java).invoke(s, tab) } catch (_: Exception) { }
-        assertEquals(listOf(true, true), sentWithoutAccount)
+        try { service.getMethod("getChannelSearch", String::class.java, String::class.java).invoke(s, "UCx", "rain") } catch (_: Exception) { }
+        assertEquals(listOf(true, true, true), sentWithoutAccount)
     }
 }

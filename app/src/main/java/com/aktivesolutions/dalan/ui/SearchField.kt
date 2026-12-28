@@ -27,8 +27,16 @@ import io.reactivex.disposables.Disposable
  * The always visible Material search bar and the editor it opens: a panel over the bar with up to eight suggestions, or the
  * whole screen on phones. (The library's own SearchView is always full screen, so it isn't used.)
  */
-class SearchField(private val activity: Activity, private val onSubmit: (String) -> Unit) {
-    val bar = inflate(activity, R.layout.search_bar) as SearchBar
+class SearchField(
+    private val activity: Activity,
+    private val hint: String = activity.getString(R.string.search_hint),
+    private val suggests: Boolean = true,
+    private val onSubmit: (String) -> Unit,
+) {
+    val bar = (inflate(activity, R.layout.search_bar) as SearchBar).also { it.hint = hint }
+
+    /** The user left the editor without searching. */
+    var onCancel: () -> Unit = {}
 
     /** What the bar shows and the editor starts with. */
     var query: String = ""
@@ -63,10 +71,10 @@ class SearchField(private val activity: Activity, private val onSubmit: (String)
 
         val head = row(c)
         head.setPadding(dp(c, 4), 0, dp(c, 4), 0)
-        head.addView(iconButton(c, R.drawable.ic_arrow_back, R.string.back) { close() }, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
+        head.addView(iconButton(c, R.drawable.ic_arrow_back, R.string.back) { cancel() }, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
         val e = EditText(c)
         e.background = null
-        e.setHint(R.string.search_hint)
+        e.hint = hint
         e.setTextColor(c.themeColor(R.attr.dalanTextPrimary))
         e.setHintTextColor(c.themeColor(R.attr.dalanTextSecondary))
         e.textSize = 16f
@@ -78,7 +86,8 @@ class SearchField(private val activity: Activity, private val onSubmit: (String)
         val clear = iconButton(c, R.drawable.ic_close, R.string.clear) { e.setText("") }
         head.addView(clear, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
         panel.addView(head, LinearLayout.LayoutParams(MATCH, dp(c, 56)))
-        panel.addView(View(c).apply { setBackgroundColor(c.themeColor(MR.attr.colorOutline)) }, LinearLayout.LayoutParams(MATCH, 1.coerceAtLeast(dp(c, 1))))
+        // Without suggestions the panel is just this row, and a line would cut across its round corners.
+        if (full || suggests) panel.addView(View(c).apply { setBackgroundColor(c.themeColor(MR.attr.colorOutline)) }, LinearLayout.LayoutParams(MATCH, 1.coerceAtLeast(dp(c, 1))))
         val list = column(c)
         val scroll = ScrollView(c)
         scroll.addView(list)
@@ -87,7 +96,7 @@ class SearchField(private val activity: Activity, private val onSubmit: (String)
         if (full) o.addView(panel, FrameLayout.LayoutParams(MATCH, MATCH))
         else {
             o.setBackgroundColor(0x52000000)
-            o.setOnClickListener { close() }
+            o.setOnClickListener { cancel() }
             // Over the bar it was opened from.
             val at = IntArray(2); val origin = IntArray(2)
             bar.getLocationInWindow(at); root.getLocationInWindow(origin)
@@ -130,6 +139,9 @@ class SearchField(private val activity: Activity, private val onSubmit: (String)
         return true
     }
 
+    /** Closes the editor for the user. @return false when it was not open */
+    fun cancel(): Boolean = close().also { if (it) onCancel() }
+
     fun dispose() = cancelSuggest()
 
     private fun imm() = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -149,6 +161,7 @@ class SearchField(private val activity: Activity, private val onSubmit: (String)
 
     private fun suggest(text: String) {
         cancelSuggest()
+        if (!suggests) return
         if (text.trim().length < 2) { suggestions?.removeAllViews(); return }
         val r = Runnable { action = Repo.suggest(text).subscribe({ showSuggestions(it) }, { }) }
         pending = r

@@ -322,9 +322,12 @@ internal open class BrowseService2 {
         }
 
         val options = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS)
-        val search = mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelSearchQuery(AppClient.WEB, channelId, query))
+        // DALAN: follows redirects like getChannelTabs, and doesn't take another tab for the results
+        val result = getBrowseRedirect(channelId) {
+            RetrofitHelper.get(mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelSearchQuery(AppClient.WEB, it, query)), auth)
+        }
 
-        return RetrofitHelper.get(search, auth)?.let { BrowseMediaGroup(it, options) }
+        return result?.getChannelSearchTab()?.let { TabMediaGroup(it, options) }
     }
 
     /**

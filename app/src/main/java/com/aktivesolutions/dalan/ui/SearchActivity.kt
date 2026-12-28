@@ -3,6 +3,7 @@ package com.aktivesolutions.dalan.ui
 import android.app.Activity
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -11,26 +12,42 @@ import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
 import io.reactivex.disposables.Disposable
 
-/** Search results with infinite scroll. The query stays editable in the search bar. */
+/**
+ * Search results with infinite scroll. The query stays editable in the search bar.
+ * With EXTRA_CHANNEL_ID it searches that channel, and starts with the editor open when there is no query yet.
+ */
 class SearchActivity : ThemedActivity() {
     private lateinit var feed: FeedView
     private lateinit var search: SearchField
     private lateinit var mini: MiniPlayer
     private var query = ""
+    private var channelId: String? = null
     private var action: Disposable? = null
     private var filtersSeen = Filters.version
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         query = savedInstanceState?.getString(EXTRA_QUERY) ?: intent.getStringExtra(EXTRA_QUERY) ?: ""
-        title = query
+        channelId = intent.getStringExtra(EXTRA_CHANNEL_ID)
+        val name = intent.getStringExtra(EXTRA_CHANNEL_NAME)
+        val hint = when {
+            channelId == null -> getString(R.string.search_hint)
+            name.isNullOrBlank() -> getString(R.string.search_channel)
+            else -> getString(R.string.search_channel_hint, name)
+        }
+        title = query.ifEmpty { hint }
         feed = FeedView(this)
+        if (channelId != null) {
+            feed.titleOnlyFilters = true // like the channel's page
+            feed.playlistPages = true
+        }
         mini = MiniPlayer(this)
-        search = SearchField(this) { q ->
+        search = SearchField(this, hint, suggests = channelId == null) { q -> // YouTube has no suggestions for one channel
             query = q; title = q; search.query = q
             load()
         }
         search.query = query
+        search.onCancel = { if (query.isEmpty()) finish() }
         val top = row(this)
         top.setPadding(edgeMargin - dp(this, 12), dp(this, 8), edgeMargin, dp(this, 8))
         top.addView(iconButton(this, R.drawable.ic_arrow_back, R.string.back) { finish() }, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
@@ -43,13 +60,15 @@ class SearchActivity : ThemedActivity() {
         root.addView(feed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(mini.view)
         setContentView(root)
-        load()
+        if (query.isEmpty()) feed.visibility = View.INVISIBLE else load()
     }
 
     private fun load() {
         action?.dispose()
+        feed.visibility = View.VISIBLE
         feed.showLoading()
-        action = Repo.search(query).subscribe(
+        val results = channelId?.let { id -> Repo.channelSearch(id, query).map { listOf(it) } } ?: Repo.search(query)
+        action = results.subscribe(
             { groups -> feed.showGroups(groups, sections = false) },
             { e -> feed.showError(e.message) { load() } },
         )
@@ -57,6 +76,13 @@ class SearchActivity : ThemedActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig); search.close(); feed.updateSpan()
+        if (query.isEmpty()) search.bar.post { if (alive()) search.open() } // back in its new place
+    }
+
+    /** The keyboard only comes up in a window that has the focus. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && query.isEmpty()) search.open()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -65,7 +91,7 @@ class SearchActivity : ThemedActivity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (!search.close()) super.onBackPressed() }
+    override fun onBackPressed() { if (!search.cancel()) super.onBackPressed() }
 
     override fun onResume() {
         super.onResume()
@@ -78,5 +104,9 @@ class SearchActivity : ThemedActivity() {
 
     override fun onDestroy() { action?.dispose(); search.dispose(); feed.dispose(); super.onDestroy() }
 
-    companion object { const val EXTRA_QUERY = "query" }
+    companion object {
+        const val EXTRA_QUERY = "query"
+        const val EXTRA_CHANNEL_ID = "channel_id"
+        const val EXTRA_CHANNEL_NAME = "channel_name"
+    }
 }

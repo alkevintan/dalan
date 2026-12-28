@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.browse.v2
 
+import com.google.gson.JsonPrimitive
 import com.liskovsoft.youtubeapi.browse.v1.models.grid.GridTab
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper
@@ -27,7 +28,7 @@ internal object BrowseApiHelper {
     private const val CHANNEL_PLAYLISTS = "\"browseId\":\"%s\",\"params\":\"EglwbGF5bGlzdHPyBgQKAkIA\""
     private const val CHANNEL_RELEASES = "\"browseId\":\"%s\",\"params\":\"EghyZWxlYXNlc_IGBQoDsgEA\""
     private const val CHANNEL_COMMUNITY = "\"browseId\":\"%s\",\"params\":\"Egljb21tdW5pdHnyBgQKAkoA\""
-    private const val CHANNEL_SEARCH = "\"browseId\":\"%s\",\"params\":\"EgZzZWFyY2jyBgQKAloA\",\"query\":\"%s\""
+    private const val CHANNEL_SEARCH = "\"browseId\":\"%s\",\"params\":\"EgZzZWFyY2jyBgQKAloA\",\"query\":%s"
     private const val KIDS_HOME = "\"browseId\":\"FEkids_home\""
     private const val KIDS_HOME_PARAMS = "\"browseId\":\"FEkids_home\",\"params\":\"%s\""
     private const val WHAT_TO_WATCH = "\"browseId\":\"FEwhat_to_watch\""
@@ -103,7 +104,7 @@ internal object BrowseApiHelper {
     }
 
     fun getChannelSearchQuery(client: AppClient, channelId: String, query: String): String {
-        return PostDataHelper.createQuery(client.browseTemplate, String.format(CHANNEL_SEARCH, channelId, query))
+        return PostDataHelper.createQuery(client.browseTemplate, String.format(CHANNEL_SEARCH, channelId, JsonPrimitive(query))) // DALAN: quoted and escaped
     }
 
     fun getKidsHomeQuery(): String {

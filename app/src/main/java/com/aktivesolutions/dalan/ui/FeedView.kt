@@ -39,6 +39,9 @@ class FeedView(context: Context) : FrameLayout(context) {
     /** Every card is a playlist, whatever it says (see [PlaylistCard]). */
     var holdsPlaylists = false
 
+    /** Playlists among the videos open their page. (A mix has none.) */
+    var playlistPages = false
+
     /** The feed is a list of channels, shown as compact rows. Set it before loading: the current content goes away. */
     var holdsChannels = false
         set(v) {
@@ -49,7 +52,11 @@ class FeedView(context: Context) : FrameLayout(context) {
             applyWidth()
         }
 
-    private fun target(item: MediaItem) = if (holdsPlaylists) PlaylistCard.of(item) else item
+    private fun target(item: MediaItem) = when {
+        holdsPlaylists -> PlaylistCard.of(item)
+        playlistPages && item.type == MediaItem.TYPE_PLAYLIST && item.playlistId?.startsWith("RD") != true -> PlaylistCard.of(item)
+        else -> item
+    }
 
     private val cardClick: (MediaItem) -> Unit = { Nav.open(context, target(it)) }
     private val cardLongClick: (MediaItem) -> Unit = { item ->

@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.ChannelTab
@@ -652,7 +654,72 @@ class ScreensTest {
             val a = openChannel()
             assertEquals(View.GONE, a.find<TabLayout>()!!.visibility)
             assertTrue(a.window.decorView.texts().containsAll(listOf("Uploads", titles[3])))
+            val button = ArrayList<View>().also { a.window.decorView.findViewsWithText(it, "Search this channel", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }
+            assertTrue("no tabs, no search", button.isEmpty())
         }
+    }
+
+    /** As on a device, where a new screen gets the focus: that opens the editor when there is no query. */
+    private fun startSearch(i: Intent): SearchActivity = build(SearchActivity::class.java, i).setup().windowFocusChanged(true).get().also { idle() }
+
+    @Test fun searchInAChannel() {
+        for ((name, q) in sizes) for (dark in listOf(false, true)) {
+            size(q, dark)
+            val asked = ArrayList<String>()
+            var reply: Observable<MediaGroup> = Observable.error(java.io.IOException("HTTP 500"))
+            RxJavaPlugins.setIoSchedulerHandler { Schedulers.trampoline() }
+            val real = fake<ContentService>(mapOf("getChannelTabsObserve" to Observable.just(listOf(tab(ChannelTab.VIDEOS, listOf(video(1))).second))))
+            Repo.contentForTest = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ContentService::class.java)) { _, m, args ->
+                if (m.name == "getChannelSearchObserve") { asked.add("${args[0]}: ${args[1]}"); reply } else m.invoke(real, *(args ?: emptyArray()))
+            } as ContentService
+            val c = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, "UCSJ4gkVC6NrvII8umztf0Ow").putExtra(ChannelActivity.EXTRA_NAME, "The Tin Orchards"))
+            shot("channelsearch-button-$name-$dark", c)
+            c.window.decorView.click("Search this channel")
+            val a = startSearch(shadowOf(c).nextStartedActivity)
+            shot("channelsearch-editor-$name-$dark", a)
+            val e = a.find<EditText>()!!
+            assertEquals("the editor is open and names the channel", "Search The Tin Orchards", e.hint.toString())
+            assertEquals("nothing is searched yet", emptyList<String>(), asked)
+            e.setText("rain"); e.onEditorAction(EditorInfo.IME_ACTION_SEARCH); idle()
+            assertEquals(listOf("UCSJ4gkVC6NrvII8umztf0Ow: rain"), asked)
+            assertTrue("HTTP 500" in a.window.decorView.texts())
+            reply = Observable.just(group(null, (0..6).map { video(it) } + page(8)))
+            a.window.decorView.click("Retry")
+            shot("channelsearch-results-$name-$dark", a)
+            assertEquals(2, asked.size)
+            assertTrue(a.window.decorView.texts().contains(titles[0]))
+            @Suppress("DEPRECATION") a.onBackPressed(); assertTrue("Back leaves the results", a.isFinishing)
+        }
+    }
+
+    @Test fun channelSearchWithoutAQueryGoesBack() {
+        val intent = { Intent().putExtra(SearchActivity.EXTRA_CHANNEL_ID, "UCx") }
+        for (q in listOf(phone, tablet)) {
+            size(q, false)
+            val a = startSearch(intent())
+            assertEquals("Search this channel", a.find<EditText>()!!.hint.toString())
+            a.onConfigurationChanged(a.resources.configuration); idle()
+            assertTrue("still open after a rotation", a.find<EditText>() != null && !a.isFinishing)
+            a.window.decorView.click("Back"); assertTrue(a.isFinishing)
+        }
+        size(phone, false)
+        val b = startSearch(intent().putExtra(SearchActivity.EXTRA_QUERY, "rain"))
+        assertEquals("a search that was restored shows its results", null, b.find<EditText>())
+    }
+
+    /** YouTube describes a playlist among the results by its first video; the mix has no page. */
+    @Test fun playlistsInChannelSearchOpenTheirPage() {
+        size(phone, false)
+        fun open(id: String): String? {
+            answer("getChannelSearchObserve" to Observable.just(group(null, listOf(fake<MediaItem>(mapOf("getType" to MediaItem.TYPE_PLAYLIST,
+                "getVideoId" to "video000001", "getPlaylistId" to id, "getTitle" to "Rainy days"))))))
+            val a = startSearch(Intent().putExtra(SearchActivity.EXTRA_CHANNEL_ID, "UCx").putExtra(SearchActivity.EXTRA_QUERY, "rain"))
+            val card = generateSequence(a.withText("Rainy days")) { it.parent as? View }.first { it.isClickable }
+            card.performClick(); idle()
+            return shadowOf(a).nextStartedActivity.component!!.shortClassName
+        }
+        assertEquals(".ui.ChannelActivity", open("PL718D16542AE4443"))
+        assertEquals(".ui.PlayerActivity", open("RDvideo000001"))
     }
 
     @Test fun aNewCountryReloadsTheFeed() {
