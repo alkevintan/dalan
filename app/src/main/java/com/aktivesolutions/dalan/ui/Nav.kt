@@ -16,6 +16,7 @@ object Nav {
                     .putExtra(ChannelActivity.EXTRA_CHANNEL_ID, item.channelId)
                     .putExtra(ChannelActivity.EXTRA_NAME, item.title)
                     .putExtra(ChannelActivity.EXTRA_AVATAR, item.cardImageUrl)
+                if (item.channelId.isNullOrEmpty()) i.putExtra(ChannelActivity.EXTRA_RELOAD_KEY, item.reloadPageKey) // a subscription
                 context.startActivity(i)
             }
             MediaItem.TYPE_PLAYLIST -> {
@@ -37,6 +38,22 @@ object Nav {
             }
         }
     }
+
+    /** Whether [item] is a video whose channel can be opened. */
+    fun hasChannel(item: MediaItem) = item.type != MediaItem.TYPE_CHANNEL && item.type != MediaItem.TYPE_PLAYLIST &&
+        (item.uploader() != null || !item.videoId.isNullOrEmpty())
+
+    /** Opens the channel of a video. Search results and related videos come without its id: the page then looks it up. */
+    fun openChannelOf(context: Context, item: MediaItem) {
+        val id = item.uploader()
+        // "Name • 84K views • 4 days ago". The author can be "Name • @handle", but also a badge like "4K".
+        val name = sequenceOf(item.secondTitle?.toString(), item.author).firstOrNull { !it.isNullOrBlank() }?.substringBefore(" • ")
+        val i = Intent(context, ChannelActivity::class.java).putExtra(ChannelActivity.EXTRA_NAME, name)
+        if (id != null) i.putExtra(ChannelActivity.EXTRA_CHANNEL_ID, id) else i.putExtra(ChannelActivity.EXTRA_VIDEO_ID, item.videoId)
+        context.startActivity(i)
+    }
+
+    private fun MediaItem.uploader() = channelId?.takeIf { it.startsWith("UC") }
 
     private fun openPlaylistPage(context: Context, item: MediaItem) {
         Repo.pendingItem = item

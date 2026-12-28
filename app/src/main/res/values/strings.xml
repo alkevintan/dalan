@@ -3,6 +3,9 @@
     <string name="app_name">Dalan</string>
     <string name="subscriptions">Subscriptions</string>
     <string name="subscriptions_short">Subs</string>
+    <string name="subscriptions_channels">Channels</string>
+    <string name="channel_new_videos">New videos</string>
+    <string name="view_channel">View channel</string>
     <string name="history">History</string>
     <string name="playlists">Playlists</string>
     <string name="playlist_play_all">Play all</string>

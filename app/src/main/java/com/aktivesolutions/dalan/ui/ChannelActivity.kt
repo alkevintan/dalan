@@ -32,6 +32,8 @@ class ChannelActivity : ThemedActivity() {
     private var action: Disposable? = null
     private var filtersSeen = Filters.version
     private lateinit var top: TopBar
+    private lateinit var share: View
+    private var avatar: View? = null
     private lateinit var playAll: View
     private var playlist: MediaGroup? = null
     private var playAllAction: Disposable? = null
@@ -55,17 +57,13 @@ class ChannelActivity : ThemedActivity() {
         val root = column(this)
         top = TopBar(this) { finish() }
         top.title.text = name
-        if (!isPlaylist) {
-            val a = avatar(this, intent.getStringExtra(EXTRA_AVATAR), name, 40)
-            top.addView(a, 1, LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)).apply { leftMargin = dp(this@ChannelActivity, 4); rightMargin = dp(this@ChannelActivity, 8) })
-        }
+        if (!isPlaylist) showAvatar(intent.getStringExtra(EXTRA_AVATAR), name)
         playAll = tonalButton(this, getString(R.string.playlist_play_all), R.drawable.ic_play) { playAll() }
         playAll.visibility = View.GONE // until there is something to play
         if (isPlaylist) top.addView(playAll, LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 8) })
-        (if (isPlaylist) intent.getStringExtra(EXTRA_SHARE_LINK) else ShareLinks.channel(channelId))?.let { link ->
-            top.addView(iconButton(this, R.drawable.ic_share, R.string.share) { ShareUi.send(this, link, top.title.text.toString()) },
-                LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 4); rightMargin = -dp(this@ChannelActivity, 12) })
-        }
+        share = iconButton(this, R.drawable.ic_share, R.string.share) { shareLink()?.let { ShareUi.send(this, it, top.title.text.toString()) } }
+        share.visibility = if (shareLink() != null) View.VISIBLE else View.GONE
+        top.addView(share, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 4); rightMargin = -dp(this@ChannelActivity, 12) })
         feed = FeedView(this)
         feed.titleOnlyFilters = !isPlaylist // on a channel's own page its channel block / name rules would hide everything
         root.addView(top)
@@ -97,6 +95,39 @@ class ChannelActivity : ThemedActivity() {
         load()
     }
 
+    private fun shareLink() = if (isPlaylist) intent.getStringExtra(EXTRA_SHARE_LINK) else ShareLinks.channel(channelId)
+
+    private fun showAvatar(url: String?, name: String) {
+        avatar?.let { top.removeView(it) }
+        avatar = avatar(this, url, name, 40)
+        top.addView(avatar, 1, LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)).apply { leftMargin = dp(this@ChannelActivity, 4); rightMargin = dp(this@ChannelActivity, 8) })
+    }
+
+    /** The page was opened without the channel's id: finds it through the video or the subscription it was opened from. */
+    private fun findChannel() {
+        val video = intent.getStringExtra(EXTRA_VIDEO_ID)
+        val key = intent.getStringExtra(EXTRA_RELOAD_KEY)
+        val failed = { e: Throwable -> feed.showError(if (e is TimeoutException) null else e.message) { load() } }
+        if (video != null) action = Repo.channelOf(video).subscribe({ m ->
+            val name = m.author?.takeIf { it.isNotBlank() } ?: top.title.text.toString()
+            top.title.text = name
+            title = name
+            showAvatar(m.authorImageUrl, name)
+            if (m.channelId.isNullOrEmpty()) feed.showEmpty() else found(m.channelId)
+        }, failed)
+        else if (key != null) action = Repo.subscribedChannel(key).subscribe({ (videos, id) ->
+            // Without an id there are no tabs, but the videos are here.
+            if (id != null) found(id) else { uploadsLabel.visibility = View.VISIBLE; feed.showGroups(listOf(videos), sections = false) }
+        }, failed)
+        else feed.showEmpty()
+    }
+
+    private fun found(id: String) {
+        channelId = id
+        share.visibility = if (shareLink() != null) View.VISIBLE else View.GONE
+        load()
+    }
+
     private fun load() {
         action?.dispose()
         feed.showLoading()
@@ -116,7 +147,7 @@ class ChannelActivity : ThemedActivity() {
             return
         }
         val id = channelId
-        if (id == null) { feed.showEmpty(); return }
+        if (id == null) { findChannel(); return }
         // No tabs (a music channel, or the list didn't load): show the uploads as one list.
         action = Repo.channelTabs(id).subscribe({ if (it.isEmpty()) loadUploads(id) else showTabs(it) }, { e ->
             if (e is TimeoutException) feed.showError(null) { load() } else loadUploads(id)
@@ -235,6 +266,9 @@ class ChannelActivity : ThemedActivity() {
     companion object {
         private const val MAX_PLAY_ALL = 200
         const val EXTRA_CHANNEL_ID = "channel_id"
+        /** Without EXTRA_CHANNEL_ID: a video of the channel, or the key of a subscription. */
+        const val EXTRA_VIDEO_ID = "video_id"
+        const val EXTRA_RELOAD_KEY = "reload_key"
         const val EXTRA_NAME = "name"
         const val EXTRA_AVATAR = "avatar"
         const val EXTRA_PLAYLIST = "playlist"

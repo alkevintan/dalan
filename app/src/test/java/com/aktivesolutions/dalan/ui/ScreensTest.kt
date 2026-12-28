@@ -43,6 +43,7 @@ import io.reactivex.Observable
 import io.reactivex.schedulers.Schedulers
 import io.reactivex.schedulers.TestScheduler
 import com.liskovsoft.mediaserviceinterfaces.ContentService
+import com.liskovsoft.mediaserviceinterfaces.MediaItemService
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,6 +106,8 @@ class ScreensTest {
         PlayQueue.clear()
         Repo.signedInForTest = null
         Repo.contentForTest = null
+        Repo.itemsForTest = null
+        Settings.get(RuntimeEnvironment.getApplication()).prefs.edit().clear().commit()
     }
 
     private fun size(q: String, dark: Boolean) {
@@ -699,6 +702,117 @@ class ScreensTest {
         val a = start<MainActivity>()
         Nav.open(a, fake(mapOf("getType" to MediaItem.TYPE_PLAYLIST, "getTitle" to "Funk", "getVideoId" to "j440-D5JhjI", "getPlaylistId" to "PL718D16542AE44430", "getChannelId" to "VLPL718D16542AE44430")))
         assertEquals(ChannelActivity::class.java.name, shadowOf(a).nextStartedActivity.component!!.className)
+    }
+
+    private val tin = "UCSJ4gkVC6NrvII8umztf0Ow"
+
+    /** As the library lists them: a group's type, no channel id, a key that loads the videos. */
+    private fun subscription(i: Int, name: String, new: Boolean = false, key: String? = "key$i"): MediaItem = fake(mapOf("getType" to MediaGroup.TYPE_CHANNEL_UPLOADS,
+        "getTitle" to name, "getReloadPageKey" to key, "hasNewContent" to new))
+
+    private val subscriptions = listOf("Quiet Maps", "The Tin Orchards").mapIndexed { i, n -> subscription(i, n, new = true) } +
+        listOf("Bass Notes", "Circuit Rankings Weekly with a Rather Long Channel Name", "Crate Diggers", "Harbor Radio", "Morning Radio", "Rainy Keys", "Zelda Lore").mapIndexed { i, n -> subscription(i + 2, n) }
+
+    @Test fun subscriptionsAsChannels() {
+        Repo.signedInForTest = true
+        for ((name, q) in sizes) for (dark in listOf(false, true)) {
+            size(q, dark)
+            Settings.get(RuntimeEnvironment.getApplication()).subscriptionsAsChannels = false
+            var channelLoads = 0
+            answer("getHomeObserve" to Observable.just(rows()), "getSubscriptionsObserve" to Observable.just(group(null, (0..11).map { video(it) })),
+                "getSubscribedChannelsByNewContentObserve" to Observable.defer { channelLoads++; Observable.just(group(null, subscriptions + subscription(20, "Leads nowhere", key = null))) },
+                "getHistoryObserve" to Observable.just(group(null, listOf(video(2)))))
+            val a = start<MainActivity>()
+            val nav = a.find<NavigationBarView>()!!
+            fun shown() = a.window.decorView.texts()
+            assertFalse("only in Subscriptions", "Channels" in shown())
+            nav.selectedItemId = nav.menu.getItem(1).itemId; idle()
+            assertTrue(shown().containsAll(listOf("Videos", "Channels", titles[0]))); assertEquals(0, channelLoads)
+            shot("subs-videos-$name-$dark", a)
+
+            Filters.add(FilterRule("t", "Quiet", listOf("quiet"), Scope.BOTH))
+            a.window.decorView.click("Channels")
+            assertEquals(1, channelLoads)
+            assertTrue("the user's own list is never filtered", shown().containsAll(listOf("Quiet Maps", "New videos", "Bass Notes")))
+            assertFalse(titles[0] in shown()); assertFalse("Leads nowhere" in shown())
+            shot("subs-channels-$name-$dark", a)
+            a.window.decorView.click("Bass Notes")
+            val i = shadowOf(a).nextStartedActivity
+            assertEquals(ChannelActivity::class.java.name, i.component!!.className)
+            assertEquals("key2", i.getStringExtra(ChannelActivity.EXTRA_RELOAD_KEY)); assertEquals("Bass Notes", i.getStringExtra(ChannelActivity.EXTRA_NAME))
+
+            nav.selectedItemId = nav.menu.getItem(2).itemId; idle()
+            assertFalse("Channels" in shown()); assertTrue(titles[2] in shown())
+            a.finish()
+            val b = start<MainActivity>()
+            b.find<NavigationBarView>()!!.let { it.selectedItemId = it.menu.getItem(1).itemId }; idle()
+            assertTrue("remembered", "Quiet Maps" in b.window.decorView.texts())
+            b.window.decorView.click("Videos")
+            assertTrue(titles[0] in b.window.decorView.texts()); assertFalse("Quiet Maps" in b.window.decorView.texts())
+            shot("subs-back-$name-$dark", b)
+            Filters.delete("t")
+        }
+    }
+
+    @Test fun aSubscriptionOpensItsChannel() {
+        size(phone, false)
+        fun from(channel: String?, i: Int): MediaItem = fake(mapOf("getType" to MediaItem.TYPE_VIDEO, "getVideoId" to "video%06d".format(i), "getTitle" to titles[i], "getChannelId" to channel))
+        fun open() = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_RELOAD_KEY, "key1").putExtra(ChannelActivity.EXTRA_NAME, "The Tin Orchards"))
+        val asked = ArrayList<Any?>()
+        fun content(videos: Observable<MediaGroup>) {
+            answer()
+            val tabs = Observable.just(listOf(tab(ChannelTab.VIDEOS, listOf(video(1))).second, tab(ChannelTab.SHORTS).second))
+            Repo.contentForTest = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ContentService::class.java)) { _, m, args ->
+                asked.add(args?.firstOrNull())
+                when (m.name) { "getGroupObserve" -> videos; "getChannelTabsObserve" -> tabs; else -> null }
+            } as ContentService
+        }
+        content(Observable.just(group(null, listOf(from("UCguest", 2), from(tin, 3), from(tin, 4)))))
+        var a = open()
+        assertEquals("a guest's video doesn't decide", listOf<Any?>("key1", tin), asked)
+        assertTrue(a.window.decorView.texts().containsAll(listOf("The Tin Orchards", "Videos", "Shorts", titles[1])))
+        a.window.decorView.click("Share"); assertEquals("https://www.youtube.com/channel/$tin", shared(a))
+
+        // No video names the channel: ask for the details of the first; when those fail, the videos themselves show.
+        content(Observable.just(group(null, listOf(from(null, 2), from(null, 3)))))
+        Repo.itemsForTest = fake<MediaItemService>(mapOf("getMetadata" to metadata()))
+        asked.clear(); a = open()
+        assertEquals(listOf<Any?>("key1", "UCtin"), asked)
+        Repo.itemsForTest = fake<MediaItemService>(emptyMap())
+        a = open()
+        assertTrue(a.window.decorView.texts().containsAll(listOf("Uploads", titles[2]))); assertFalse("Share" in a.window.decorView.texts())
+
+        content(Observable.error(java.io.IOException("HTTP 500"))); a = open()
+        assertTrue("HTTP 500" in a.window.decorView.texts())
+        content(Observable.just(group(null, listOf(from(tin, 3)))))
+        a.window.decorView.click("Retry"); assertTrue("Shorts" in a.window.decorView.texts())
+    }
+
+    @Test fun viewChannelFromAVideo() {
+        size(phone, false)
+        val a = start<MainActivity>()
+        fun menu(item: MediaItem, own: Boolean = false): List<String> { FilterUi.showItemMenu(a, item, {}, {}, viewChannel = !own); idle(); return dialogRoot().texts() }
+        assertTrue("View channel" in menu(video(1)))
+        shot("menu-view-channel", dialogRoot())
+        dialogRoot().click("View channel")
+        var i = shadowOf(a).nextStartedActivity
+        assertEquals(ChannelActivity::class.java.name, i.component!!.className)
+        assertEquals("UC1", i.getStringExtra(ChannelActivity.EXTRA_CHANNEL_ID)); assertEquals("The Tin Orchards", i.getStringExtra(ChannelActivity.EXTRA_NAME))
+        assertFalse("already there", "View channel" in menu(video(1), own = true))
+        assertFalse("View channel" in menu(channel()))
+        assertFalse("View channel" in menu(fake(mapOf("getType" to MediaItem.TYPE_PLAYLIST, "getChannelId" to "VLPL718D16542AE44430", "getVideoId" to "abcdefghijk", "getTitle" to "Funk"))))
+
+        // Search results and related videos: no channel id.
+        menu(fake(mapOf("getType" to MediaItem.TYPE_VIDEO, "getVideoId" to "abcdefghijk", "getTitle" to titles[3], "getSecondTitle" to "Tin Orch. • 9K views")))
+        dialogRoot().click("View channel")
+        i = shadowOf(a).nextStartedActivity
+        assertNull(i.getStringExtra(ChannelActivity.EXTRA_CHANNEL_ID)); assertEquals("abcdefghijk", i.getStringExtra(ChannelActivity.EXTRA_VIDEO_ID))
+        answer("getChannelTabsObserve" to Observable.just(listOf(tab(ChannelTab.VIDEOS, listOf(video(1))).second)))
+        Repo.itemsForTest = fake<MediaItemService>(mapOf("getMetadataObserve" to Observable.just(metadata())))
+        val c = start<ChannelActivity>(i)
+        assertTrue("the video's details name it", c.window.decorView.texts().containsAll(listOf("The Tin Orchards", titles[1])))
+        Repo.itemsForTest = fake<MediaItemService>(mapOf("getMetadataObserve" to Observable.error<MediaItemMetadata>(java.io.IOException("HTTP 500"))))
+        assertTrue(start<ChannelActivity>(i).window.decorView.texts().containsAll(listOf("Tin Orch.", "HTTP 500", "Retry")))
     }
 
     /** The oldest Android that Robolectric can run: the app supports 5.0, where library themes and drawables break first. (No pictures: that

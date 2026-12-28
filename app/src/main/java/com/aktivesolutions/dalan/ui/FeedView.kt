@@ -39,11 +39,21 @@ class FeedView(context: Context) : FrameLayout(context) {
     /** Every card is a playlist, whatever it says (see [PlaylistCard]). */
     var holdsPlaylists = false
 
+    /** The feed is a list of channels, shown as compact rows. Set it before loading: the current content goes away. */
+    var holdsChannels = false
+        set(v) {
+            if (field == v) return
+            field = v
+            gridAdapter.setItems(emptyList())
+            gridAdapter.channelRows = v
+            applyWidth()
+        }
+
     private fun target(item: MediaItem) = if (holdsPlaylists) PlaylistCard.of(item) else item
 
     private val cardClick: (MediaItem) -> Unit = { Nav.open(context, target(it)) }
     private val cardLongClick: (MediaItem) -> Unit = { item ->
-        FilterUi.showItemMenu(context, target(item), { reapplyFilters() }, { dismissed.add(item); reapplyFilters() }, filterEnabled)
+        FilterUi.showItemMenu(context, target(item), { reapplyFilters() }, { dismissed.add(item); reapplyFilters() }, filterEnabled, viewChannel = !titleOnlyFilters)
     }
     private val gridAdapter = CardAdapter(0, cardClick, cardLongClick)
     private val grid = GridLayoutManager(context, columns())
@@ -110,8 +120,8 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     private fun columns() = when (context.widthClass) {
         WidthClass.COMPACT -> 1
-        WidthClass.MEDIUM -> 3
-        WidthClass.EXPANDED -> 4
+        WidthClass.MEDIUM -> if (holdsChannels) 2 else 3
+        WidthClass.EXPANDED -> if (holdsChannels) 3 else 4
     }
 
     /** Columns and margins for the current window width. */
@@ -121,11 +131,16 @@ class FeedView(context: Context) : FrameLayout(context) {
         // Cards have 8dp of padding of their own. Section rows scroll edge to edge and bring their own margin.
         val side = if (flat) context.edgeMargin - dp(context, 8) else 0
         recycler.setPadding(side, 0, side, dp(context, 8))
+        if (width > 0) setCellWidth(width) // else onSizeChanged does it
+    }
+
+    private fun setCellWidth(w: Int) {
+        gridAdapter.cellWidthPx = ((w - 2 * context.edgeMargin + dp(context, 16)) / columns() - dp(context, 16)).coerceAtLeast(1)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        gridAdapter.cellWidthPx = ((w - 2 * context.edgeMargin + dp(context, 16)) / columns() - dp(context, 16)).coerceAtLeast(1)
+        setCellWidth(w)
     }
 
     /** Call from Activity.onConfigurationChanged. */

@@ -18,6 +18,8 @@ No Google account or Google Play Services is needed (signing in is optional).
 - **Sign in with a code:** Settings > Account shows a code to enter at `yt.be/activate` (the YouTube TV
   device flow). Once signed in, the destinations are Home (the default), Subscriptions, History, Playlists and Topics,
   which holds the five topic feeds as tabs. Sign out from the same place.
+- **Subscriptions as videos or channels:** Subscriptions has two tabs, the newest videos or the list of your channels (those with new
+  videos first, then by name). Dalan remembers which one you used.
 - **Light and dark theme:** Settings > Appearance > Theme (System default, Light or Dark). System follows the
   device's night mode on Android 10+ and is dark on older versions. The Material 3 colour roles are generated from the
   icon's teal (`#209090`); the player's video area and controls look the same in both themes. A change applies when you return to the
@@ -29,6 +31,7 @@ No Google account or Google Play Services is needed (signing in is optional).
 - **Search** from a bar that is always visible, with suggestions, **channel pages** and **related videos**.
 - **Channel tabs:** Videos, Shorts, Live, Playlists, Releases and Podcasts, whichever the channel has. Playlists, releases and podcasts
   open as a list with Play all. Music channels that YouTube gives no tabs show their uploads.
+  Long-press any video and choose View channel to go there, also from search results and related videos.
 - **Player:**
   - Landscape: the video fills the screen. Portrait: a 16:9 player with the title, channel, views and
     date, an expandable description and the related list below. Leaving fullscreen in landscape puts the related videos in a pane beside the video.

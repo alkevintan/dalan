@@ -25,6 +25,7 @@ object FilterUi {
         onChanged: () -> Unit,
         onRemoved: (MediaItem) -> Unit,
         filtersApply: Boolean = true, // false on screens that never filter (History): offering "hide" there would do nothing visible
+        viewChannel: Boolean = true, // false on the channel's own page
     ) {
         val icons = ArrayList<Int>()
         val labels = ArrayList<String>()
@@ -39,6 +40,10 @@ object FilterUi {
                 icons.add(R.drawable.ic_playlist_add); labels.add(context.getString(R.string.playlist_save_menu))
                 actions.add { PlaylistUi.save(context, item.videoId) }
             }
+        }
+        if (viewChannel && Nav.hasChannel(item)) {
+            icons.add(R.drawable.ic_person); labels.add(context.getString(R.string.view_channel))
+            actions.add { Nav.openChannelOf(context, item) }
         }
         ShareUi.link(item)?.let { link ->
             icons.add(R.drawable.ic_share); labels.add(context.getString(R.string.share))

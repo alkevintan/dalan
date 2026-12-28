@@ -37,7 +37,9 @@ class CardHolder(v: View) : RecyclerView.ViewHolder(v) {
         val c = itemView.context
         val isChannel = item.type == MediaItem.TYPE_CHANNEL
         title.text = item.title ?: ""
-        subtitle.text = item.secondTitle?.toString().takeUnless { it.isNullOrBlank() } ?: item.author ?: ""
+        subtitle.text = if (isChannel && item.hasNewContent()) c.getString(R.string.channel_new_videos)
+            else item.secondTitle?.toString().takeUnless { it.isNullOrBlank() } ?: item.author ?: ""
+        subtitle.visibility = if (row && isChannel && subtitle.text.isEmpty()) View.GONE else View.VISIBLE // the name alone is centred
         val label = when {
             item.isLive -> c.getString(R.string.live_badge)
             !item.badgeText.isNullOrBlank() -> item.badgeText
@@ -53,7 +55,7 @@ class CardHolder(v: View) : RecyclerView.ViewHolder(v) {
         }
         thumb.circle = isChannel
         if (row) texts.layoutParams = (texts.layoutParams as LinearLayout.LayoutParams).apply { gravity = if (isChannel) Gravity.CENTER_VERTICAL else Gravity.TOP }
-        ImageLoader.load(thumb, item.cardImageUrl, thumbW, thumbW * 9 / 16)
+        ImageLoader.load(thumb, item.cardImageUrl, thumbW, (thumbW * thumb.ratio).toInt())
     }
 
     fun bind(v: QueuedVideo, thumbW: Int) {
@@ -95,6 +97,10 @@ class CardAdapter(
     var listRows = false
         set(v) { if (field != v) { field = v; notifyDataSetChanged() } }
 
+    /** A list of channels: rows with a small round picture. */
+    var channelRows = false
+        set(v) { if (field != v) { field = v; notifyDataSetChanged() } }
+
     /** Width of a grid cell's thumbnail in pixels. */
     var cellWidthPx = 256
 
@@ -125,9 +131,10 @@ class CardAdapter(
 
     override fun getItemCount() = items.size
 
-    override fun getItemViewType(position: Int) = if (listRows) 1 else 0
+    override fun getItemViewType(position: Int) = if (channelRows) 2 else if (listRows) 1 else 0
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CardHolder {
+        if (viewType == 2) return rowHolder(parent, CHANNEL_THUMB_DP, 12).apply { thumb.ratio = 1f }
         if (viewType == 1) return rowHolder(parent, ROW_THUMB_DP, 12)
         val h = CardHolder(LayoutInflater.from(parent.context).inflate(R.layout.item_card, parent, false))
         if (cardWidthPx > 0) {
@@ -140,7 +147,12 @@ class CardAdapter(
 
     override fun onBindViewHolder(h: CardHolder, position: Int) {
         val item = items[position]
-        h.bind(item, if (cardWidthPx > 0) cardWidthPx else if (listRows) dp(h.itemView.context, ROW_THUMB_DP) else cellWidthPx)
+        h.bind(item, when {
+            cardWidthPx > 0 -> cardWidthPx
+            channelRows -> dp(h.itemView.context, CHANNEL_THUMB_DP)
+            listRows -> dp(h.itemView.context, ROW_THUMB_DP)
+            else -> cellWidthPx
+        })
         h.itemView.setOnClickListener { onClick(item) }
         val lc = onLongClick
         if (lc != null) h.itemView.setOnLongClickListener { lc(item); true } else h.itemView.setOnLongClickListener(null)
@@ -148,7 +160,7 @@ class CardAdapter(
 
     override fun onViewRecycled(h: CardHolder) { ImageLoader.cancel(h.thumb) }
 
-    private companion object { const val ROW_THUMB_DP = 160 }
+    private companion object { const val ROW_THUMB_DP = 160; const val CHANNEL_THUMB_DP = 56 }
 }
 
 internal fun dp(context: Context, v: Int): Int = (v * context.resources.displayMetrics.density + 0.5f).toInt()

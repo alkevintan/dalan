@@ -31,7 +31,8 @@ object Repo {
     /** Tests only: answers instead of YouTube. */
     @Volatile internal var contentForTest: ContentService? = null
     private val content: ContentService get() = contentForTest ?: manager.contentService
-    private val items: MediaItemService get() = manager.mediaItemService
+    @Volatile internal var itemsForTest: MediaItemService? = null
+    private val items: MediaItemService get() = itemsForTest ?: manager.mediaItemService
 
     /** Max number of partial emissions to take from a feed observable (they otherwise page through the whole feed). */
     private const val FEED_PARTIALS = 3
@@ -131,6 +132,24 @@ object Repo {
 
     fun subscriptions(): Observable<List<MediaGroup>> = single(content.subscriptionsObserve)
     fun history(): Observable<List<MediaGroup>> = single(content.historyObserve)
+
+    /** The channels the user subscribes to: those with new videos first, then by name. */
+    fun subscribedChannels(): Observable<List<MediaGroup>> =
+        single(content.subscribedChannelsByNewContentObserve.map { SubscribedChannel.group(it) })
+
+    /** The videos behind the [key] of one of [subscribedChannels], and the channel's id if they tell it. */
+    fun subscribedChannel(key: String): Observable<Pair<MediaGroup, String?>> =
+        ui(content.getGroupObserve(key).map { g ->
+            val videos = g.mediaItems.orEmpty().filterNotNull()
+            // The id most of them have: a video made with another channel can carry that one's.
+            val id = videos.mapNotNull { v -> v.channelId?.takeIf { it.startsWith("UC") } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+                ?: videos.firstNotNullOfOrNull { v -> v.videoId?.takeIf { it.isNotEmpty() } }
+                    ?.let { try { items.getMetadata(it)?.channelId } catch (_: Exception) { null } }
+            g to id
+        }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
+    /** Details of the video whose channel is wanted. */
+    fun channelOf(videoId: String): Observable<MediaItemMetadata> = metadata(videoId).take(1).timeout(TIMEOUT_S, TimeUnit.SECONDS, AndroidSchedulers.mainThread())
 
     private fun single(o: Observable<MediaGroup>): Observable<List<MediaGroup>> =
         ui(o.timeout(TIMEOUT_S, TimeUnit.SECONDS).map { listOf(it) })

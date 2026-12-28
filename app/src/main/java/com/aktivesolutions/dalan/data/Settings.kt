@@ -20,6 +20,11 @@ class Settings(context: Context) {
 
     /** Country for content (YouTube `gl`); empty means the system country. */
     val contentCountry: String get() = prefs.getString("content_country", "") ?: ""
+
+    /** Subscriptions shows the channels instead of their newest videos. */
+    var subscriptionsAsChannels: Boolean
+        get() = prefs.getBoolean("subscriptions_channels", false)
+        set(v) { prefs.edit().putBoolean("subscriptions_channels", v).apply() }
     val autoUpdateCheck: Boolean get() = prefs.getBoolean("auto_update_check", true)
 
     /** "system" (default), "light" or "dark". */

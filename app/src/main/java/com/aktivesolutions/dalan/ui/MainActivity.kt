@@ -15,6 +15,7 @@ import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.ContentLanguage
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
+import com.aktivesolutions.dalan.data.Settings
 import com.google.android.material.R as MR
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
@@ -52,6 +53,8 @@ class MainActivity : ThemedActivity() {
     private lateinit var shell: LinearLayout
     private var nav: NavigationBarView? = null
     private var topicTabs: TabLayout? = null
+    /** Subscriptions as videos or as channels. */
+    private var subsTabs: TabLayout? = null
     private var shellClass: WidthClass? = null
     private var tab = Tab.MUSIC
     /** The topic that Topics opens: the last one looked at. */
@@ -128,9 +131,12 @@ class MainActivity : ThemedActivity() {
 
         val tabs = if (foldTopics) buildTopicTabs(compact) else null
         topicTabs = tabs
+        val subs = if (signedIn) buildSubsTabs(compact) else null
+        subsTabs = subs
         val content = column(this)
         content.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
         if (tabs != null) content.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
+        if (subs != null) content.addView(subs, LinearLayout.LayoutParams(MATCH, WRAP))
         content.addView(feed, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(mini.view, LinearLayout.LayoutParams(MATCH, WRAP))
 
@@ -189,30 +195,43 @@ class MainActivity : ThemedActivity() {
         v.setOnItemReselectedListener { if (!syncing) feed.scrollToTop() }
     }
 
-    private fun buildTopicTabs(compact: Boolean): TabLayout {
+    private fun buildTopicTabs(compact: Boolean) =
+        buildTabs(compact, Tab.values().filter { it.topic }.map { it.label to it }) { select(it as Tab) }
+
+    private fun buildSubsTabs(compact: Boolean) =
+        buildTabs(compact, listOf(R.string.tab_videos to false, R.string.subscriptions_channels to true)) {
+            Settings.get(this).subscriptionsAsChannels = it as Boolean
+            load()
+        }
+
+    /** A row of tabs, each a label and a tag; [onPick] gets the tag of the tab the user opens. */
+    private fun buildTabs(compact: Boolean, items: List<Pair<Int, Any>>, onPick: (Any) -> Unit): TabLayout {
         val tl = TabLayout(this)
         tl.setBackgroundColor(0)
         tl.tabMode = TabLayout.MODE_SCROLLABLE
         tl.setPadding(if (compact) 0 else edgeMargin - dp(this, 16), 0, 0, 0)
-        for (t in Tab.values()) if (t.topic) tl.addTab(tl.newTab().setText(t.label).setTag(t), false)
+        for ((label, tag) in items) tl.addTab(tl.newTab().setText(label).setTag(tag), false)
         tl.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(x: TabLayout.Tab) { if (!syncing) select(x.tag as Tab) }
+            override fun onTabSelected(x: TabLayout.Tab) { if (!syncing) onPick(x.tag!!) }
             override fun onTabUnselected(x: TabLayout.Tab) {}
             override fun onTabReselected(x: TabLayout.Tab) { if (!syncing) feed.scrollToTop() }
         })
         return tl
     }
 
-    /** Shows [tab] as selected in the navigation and the topic tabs. */
+    /** Shows [tab] as selected in the navigation and the tabs below the search bar. */
     private fun syncSelection() {
         syncing = true
         if (tab.topic) lastTopic = tab
         nav?.selectedItemId = if (tab.topic && foldTopics) TOPICS_ID else tab.ordinal + 1
-        topicTabs?.let { tl ->
-            tl.visibility = if (tab.topic) View.VISIBLE else View.GONE
-            for (i in 0 until tl.tabCount) tl.getTabAt(i)?.let { if (it.tag == tab && !it.isSelected) it.select() }
-        }
+        topicTabs?.let { sync(it, tab.topic, tab) }
+        subsTabs?.let { sync(it, tab == Tab.SUBS, Settings.get(this).subscriptionsAsChannels) }
         syncing = false
+    }
+
+    private fun sync(tl: TabLayout, shown: Boolean, selected: Any) {
+        tl.visibility = if (shown) View.VISIBLE else View.GONE
+        for (i in 0 until tl.tabCount) tl.getTabAt(i)?.let { if (it.tag == selected && !it.isSelected) it.select() }
     }
 
     private fun onAccountChanged() {
@@ -271,11 +290,13 @@ class MainActivity : ThemedActivity() {
 
     private fun load() {
         loadAction?.dispose()
-        feed.filterEnabled = tab != Tab.HISTORY && tab != Tab.PLAYLISTS // the user's own records: never hide anything in them
+        val channels = tab == Tab.SUBS && Settings.get(this).subscriptionsAsChannels
+        feed.filterEnabled = tab != Tab.HISTORY && tab != Tab.PLAYLISTS && !channels // the user's own records: never hide anything in them
         feed.showLoading()
+        feed.holdsChannels = channels
         val source = when (tab) {
             Tab.HOME -> Repo.home()
-            Tab.SUBS -> Repo.subscriptions()
+            Tab.SUBS -> if (channels) Repo.subscribedChannels() else Repo.subscriptions()
             Tab.HISTORY -> Repo.history()
             Tab.PLAYLISTS -> Repo.playlists()
             Tab.MUSIC -> Repo.music()
