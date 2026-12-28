@@ -413,7 +413,7 @@ internal open class BrowseService2 {
 
         val options = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS, channelId)
         val result = getBrowseRedirect(channelId) {
-            RetrofitHelper.get(mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelVideosQuery(AppClient.WEB, it)))
+            RetrofitHelper.get(mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelVideosQuery(AppClient.WEB, it)), false) // WEB rejects the account's TV credentials
         }
 
         return result?.getChannelTabs()?.map { tab -> TabMediaGroup(tab, options).apply { title = tab.getChannelTabName() } }
@@ -422,7 +422,7 @@ internal open class BrowseService2 {
     /** DALAN: the first page of one of [getChannelTabs]. Null if the request failed or YouTube answered with another tab. */
     fun getChannelTab(tab: MediaGroup): MediaGroup? {
         val channelId = tab.channelId ?: return null
-        val result = RetrofitHelper.get(mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelQuery(AppClient.WEB, channelId, tab.params)))
+        val result = RetrofitHelper.get(mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelQuery(AppClient.WEB, channelId, tab.params)), false)
 
         return result?.getLoadedChannelTab(tab.title)?.let {
             TabMediaGroup(it, MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS, channelId)).apply { title = tab.title }

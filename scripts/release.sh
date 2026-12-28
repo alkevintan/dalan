@@ -10,6 +10,10 @@ NOTES="${1:-}"
 NOTES="$(cd "$(dirname "$NOTES")" && pwd)/$(basename "$NOTES")" # resolve before leaving the caller's directory
 cd "$(dirname "$0")/.."
 
+# The registry cuts release notes off after 500 characters.
+LEN=$(LC_ALL=C.UTF-8 wc -m < "$NOTES")
+[ "$LEN" -le 500 ] || { echo "release notes are $LEN characters; the registry shows only 500" >&2; exit 1; }
+
 PKG=com.aktivesolutions.dalan
 FDROID=$HOME/fdroid-repo
 REGISTRY=https://registry.aktivesolutions.com
