@@ -1,5 +1,7 @@
 package com.aktivesolutions.dalan.ui
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -27,8 +29,9 @@ import io.reactivex.disposables.Disposable
  * Browse screen: a navigation rail (a bottom bar on phones), a search bar and the feed.
  *
  * Signed out, the destinations are the topic feeds that work without an account (Music is the default). Signed in, they are
- * Home (the default), Subscriptions, History, Playlists and Topics, which holds the topic feeds as tabs. A signed-out Home is empty by
- * design; if it returns rows anyway it is offered too, and the topics fold into Topics to keep the bar at five items or fewer.
+ * Home (the default), Subscriptions, History, Playlists and the topics. A signed-out Home is empty by design; if it returns rows anyway
+ * it is offered too. A tablet's rail lists every topic; a phone has no room for more than five items, so there the topics fold into one
+ * destination, Topics, which holds them as tabs.
  */
 class MainActivity : ThemedActivity() {
     internal enum class Tab(val label: Int, val icon: Int, val topic: Boolean) {
@@ -56,6 +59,8 @@ class MainActivity : ThemedActivity() {
     /** Subscriptions as videos or as channels. */
     private var subsTabs: TabLayout? = null
     private var shellClass: WidthClass? = null
+    /** Whether the shell on screen was built with the topics folded. */
+    private var shellFolded = false
     private var tab = Tab.MUSIC
     /** The topic that Topics opens: the last one looked at. */
     private var lastTopic = Tab.MUSIC
@@ -99,12 +104,14 @@ class MainActivity : ThemedActivity() {
         buildShell()
     }
 
-    private val foldTopics get() = homeShown
+    /** Tablets have room for every topic beside the other destinations; phones don't, not even in landscape (too low). */
+    private val foldTopics get() = homeShown && (widthClass == WidthClass.COMPACT || resources.configuration.smallestScreenWidthDp < 600)
 
     /** Puts the navigation, search bar, feed and mini player together for the current window width. */
     private fun buildShell() {
         val wc = widthClass
         val compact = wc == WidthClass.COMPACT
+        shellFolded = foldTopics
         shell.removeAllViews()
         (feed.parent as? ViewGroup)?.removeView(feed)
         (search.bar.parent as? ViewGroup)?.removeView(search.bar)
@@ -149,7 +156,7 @@ class MainActivity : ThemedActivity() {
             shell.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP))
         } else {
             shell.orientation = LinearLayout.HORIZONTAL
-            val rail = NavigationRailView(this)
+            val rail = FullRail(this)
             rail.menuGravity = Gravity.TOP
             val header = FrameLayout(this)
             header.addView(logo(), FrameLayout.LayoutParams(dp(this, 40), dp(this, 40)))
@@ -176,10 +183,12 @@ class MainActivity : ThemedActivity() {
         nav = v
         v.contentDescription = getString(R.string.destinations)
         v.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
-        val items = when {
-            !foldTopics -> Tab.values().filter { it.topic }
-            signedIn -> listOf(Tab.HOME, Tab.SUBS, Tab.HISTORY, Tab.PLAYLISTS)
-            else -> listOf(Tab.HOME)
+        val items = Tab.values().filter {
+            when {
+                it.topic -> !foldTopics
+                it.personal -> signedIn
+                else -> homeShown
+            }
         }
         // Five destinations leave a phone no room for the whole word.
         val short = v is BottomNavigationView
@@ -277,7 +286,7 @@ class MainActivity : ThemedActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         search.close() // its panel sits where the bar was
-        if (widthClass != shellClass) buildShell()
+        if (widthClass != shellClass || foldTopics != shellFolded) buildShell()
         feed.updateSpan()
     }
 
@@ -328,6 +337,12 @@ class MainActivity : ThemedActivity() {
         Repo.removeAccountListener(accountListener)
         loadAction?.dispose(); homeProbe?.dispose(); search.dispose(); feed.dispose()
         super.onDestroy()
+    }
+
+    /** A rail that shows all its items: Material hides those after the seventh unless the rail is expanded, and a tablet has nine. */
+    @SuppressLint("RestrictedApi", "ViewConstructor")
+    private class FullRail(c: Context) : NavigationRailView(c) {
+        override fun getCollapsedMaxItemCount() = Tab.values().size
     }
 
     private companion object { const val TOPICS_ID = 100 }

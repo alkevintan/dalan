@@ -16,8 +16,9 @@ No Google account or Google Play Services is needed (signing in is optional).
 - **Feeds that work without an account:** Music (the default when signed out), Gaming, News, Sports and Live.
   Feeds show rows of cards, or a grid (a list on phones) with infinite scroll.
 - **Sign in with a code:** Settings > Account shows a code to enter at `yt.be/activate` (the YouTube TV
-  device flow). Once signed in, the destinations are Home (the default), Subscriptions, History, Playlists and Topics,
-  which holds the five topic feeds as tabs. Sign out from the same place.
+  device flow). Once signed in, the destinations are Home (the default), Subscriptions, History, Playlists and the five
+  topic feeds. Tablets list every topic on the rail; phones fold them into one destination, Topics, with a tab for each.
+  Sign out from the same place.
 - **Subscriptions as videos or channels:** Subscriptions has two tabs, the newest videos or the list of your channels (those with new
   videos first, then by name). Dalan remembers which one you used.
 - **Light and dark theme:** Settings > Appearance > Theme (System default, Light or Dark). System follows the

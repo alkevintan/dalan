@@ -21,6 +21,7 @@ import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.data.Scope
 import com.aktivesolutions.dalan.data.Settings
+import com.aktivesolutions.dalan.data.SubscribedChannel
 import com.aktivesolutions.dalan.player.DalanTrackSelector
 import com.aktivesolutions.dalan.player.PlaybackController
 import com.aktivesolutions.dalan.player.PlaybackService
@@ -204,7 +205,7 @@ class ScreensTest {
         }
     }
 
-    /** Home is only offered when it exists; then the topics fold into one destination with tabs. */
+    /** Home is only offered when it exists; then a phone folds the topics into one destination with tabs. */
     @Test fun topicsFoldWhenHomeExists() {
         size(phone, true)
         val c = build(MainActivity::class.java).create(android.os.Bundle().apply { putString("tab", "HOME"); putString("topic", "NEWS") })
@@ -220,6 +221,31 @@ class ScreensTest {
         shot("topics", a)
         tabs.getTabAt(1)!!.select(); idle()
         assertEquals("Gaming", tabs.getTabAt(tabs.selectedTabPosition)!!.text)
+    }
+
+    /** A tablet's rail has room for every topic, so there is no Topics destination and no tabs. */
+    @Test fun tabletListsEveryTopic() {
+        for ((name, q) in mapOf("land" to "w1024dp-h696dp-land-notnight-mdpi", "port" to tabletPort)) { // 696dp: the SM-T550 without its system bars
+            size(q, false)
+            val c = build(MainActivity::class.java).create(android.os.Bundle().apply { putString("tab", "HOME") })
+            val a = c.start().resume().visible().get(); idle()
+            val nav = a.find<NavigationBarView>()!!
+            assertEquals(listOf("Home", "Music", "Gaming", "News", "Sports", "Live"), (0 until nav.menu.size()).map { nav.menu.getItem(it).title.toString() })
+            assertNull(a.find<TabLayout>())
+            Repo.signedInForTest = true
+            val b = start<MainActivity>()
+            val rail = b.find<NavigationRailView>()!!
+            val scroll = rail.parent as View
+            for (i in 0 until rail.menu.size()) {
+                val item = rail.findViewById<View>(rail.menu.getItem(i).itemId)
+                val r = android.graphics.Rect(0, 0, item.width, item.height).also { (scroll as ViewGroup).offsetDescendantRectToMyCoords(item, it) }
+                assertTrue("${rail.menu.getItem(i).title} is on screen ($name): $r of ${scroll.height}", item.isShown && item.height > 0 && r.bottom <= scroll.height)
+            }
+            rail.selectedItemId = rail.menu.getItem(8).itemId; idle()
+            b.find<FeedView>()!!.showGroups(rows(), true); idle()
+            shot("tablet-topics-$name", b)
+            Repo.signedInForTest = null
+        }
     }
 
     @Test fun rotationSwapsNavigation() {
@@ -467,7 +493,8 @@ class ScreensTest {
             size(q, dark)
             val m = start<MainActivity>()
             val menu = m.find<NavigationBarView>()!!.menu
-            assertEquals(listOf("Home", if (q == phone) "Subs" else "Subscriptions", "History", "Playlists", "Topics"), (0 until menu.size()).map { menu.getItem(it).title.toString() })
+            val topics = if (q == phone || q == phoneLand) listOf("Topics") else listOf("Music", "Gaming", "News", "Sports", "Live")
+            assertEquals(listOf("Home", if (q == phone) "Subs" else "Subscriptions", "History", "Playlists") + topics, (0 until menu.size()).map { menu.getItem(it).title.toString() })
             shot("signedin-main-$name-$dark", m)
             fun last(n: String): List<String> { idle(); val d = ShadowDialog.getLatestDialog(); shot("$n-$name-$dark", d.window!!.decorView); d.dismiss(); return d.window!!.decorView.texts() }
             val endpoint: FeedbackEndpoint = fake(emptyMap())
@@ -819,6 +846,18 @@ class ScreensTest {
             shot("subs-back-$name-$dark", b)
             Filters.delete("t")
         }
+    }
+
+    @Test fun aSubscriptionIsListedOnce() {
+        fun card(name: String, key: String, avatar: String?, new: Boolean = false): MediaItem =
+            fake(mapOf("getTitle" to name, "getReloadPageKey" to key, "getCardImageUrl" to avatar, "hasNewContent" to new))
+        val shown = SubscribedChannel.group(group(null, listOf(
+            card("Bass Notes", "k1", "https://yt3.ggpht.com/bass=s88-c", new = true),
+            card("Bass Notes", "k2", "https://yt3.ggpht.com/bass=s176-c"), // again, under another key and picture size
+            card("Bass Notes", "k3", "https://yt3.ggpht.com/other=s88-c"), // another channel with the same name
+            card("Rainy Keys", "k4", null), card("Rainy Keys", "k4", null), card("Rainy Keys", "k5", null)))).mediaItems!!
+        assertEquals(listOf("k1", "k3", "k4", "k5"), shown.map { it!!.reloadPageKey })
+        assertTrue("the one with new videos stays", shown[0]!!.hasNewContent())
     }
 
     @Test fun aSubscriptionOpensItsChannel() {
