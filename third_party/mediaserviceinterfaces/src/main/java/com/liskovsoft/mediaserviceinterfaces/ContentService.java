@@ -2,6 +2,7 @@ package com.liskovsoft.mediaserviceinterfaces;
 
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
+import com.liskovsoft.mediaserviceinterfaces.data.SectionList; // DALAN
 import io.reactivex.Observable;
 
 import java.util.List;
@@ -64,6 +65,13 @@ public interface ContentService {
     Observable<List<MediaGroup>> getChannelTabsObserve(String channelId);
     /** DALAN: the first page of one of those tabs. */
     Observable<MediaGroup> getChannelTabObserve(MediaGroup tab);
+    /**
+     * DALAN: the first page of a feed of rows (MediaGroup.TYPE_HOME, MUSIC, NEWS, GAMING, SPORTS or LIVE). Unlike getHomeObserve() and the
+     * like it doesn't go on to the next pages by itself. Emits the page in one or more parts.
+     */
+    Observable<SectionList> getSectionsObserve(int type);
+    /** DALAN: the page after this one, in one or more parts. Without rows if the feed has ended or started over. */
+    Observable<SectionList> continueSectionsObserve(SectionList page);
     Observable<List<MediaGroup>> getPlaylistRowsObserve();
     Observable<MediaGroup> getPlaylistsObserve();
     Observable<MediaGroup> getSubscribedChannelsObserve();

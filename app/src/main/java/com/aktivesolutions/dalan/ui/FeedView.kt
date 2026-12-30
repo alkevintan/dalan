@@ -1,6 +1,7 @@
 package com.aktivesolutions.dalan.ui
 
 import android.content.Context
+import android.os.Parcelable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -18,13 +19,15 @@ import com.aktivesolutions.dalan.data.Repo
 import com.google.android.material.loadingindicator.LoadingIndicator
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
+import com.liskovsoft.mediaserviceinterfaces.data.SectionList
 import io.reactivex.disposables.Disposable
 import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
  * Shared feed widget: a grid (4 columns, 3 on medium windows, a list on phones) with infinite scroll through
- * `continueGroup`, or a vertical list of titled horizontal rows, plus loading/error/empty states.
+ * `continueGroup`, or a vertical list of titled horizontal rows, plus loading/error/empty states. Rows page both ways: more rows
+ * at the bottom, more videos at the end of a row.
  */
 class FeedView(context: Context) : FrameLayout(context) {
     private val recycler = RecyclerView(context)
@@ -65,7 +68,7 @@ class FeedView(context: Context) : FrameLayout(context) {
     private val gridAdapter = CardAdapter(0, cardClick, cardLongClick)
     private val grid = GridLayoutManager(context, columns())
     private val list = LinearLayoutManager(context)
-    private val sectionsAdapter = SectionsAdapter(context, cardClick, cardLongClick)
+    private val sectionsAdapter = SectionsAdapter(context, cardClick, cardLongClick) { group, retry -> loadMoreInRow(group, retry) }
 
     private var lastGroup: MediaGroup? = null
     private var loadingMore = false
@@ -80,8 +83,20 @@ class FeedView(context: Context) : FrameLayout(context) {
     private var rawGroups: List<MediaGroup> = emptyList()
     private var rawSections = true
     private val extraPages = ArrayList<MediaGroup>() // flat mode: pages added by loadMore
+    private var nextSections: SectionList? = null // sections mode: leads to the next page of rows
+    private val rowPages = IdentityHashMap<MediaGroup, RowPages>() // sections mode: what loadMoreInRow added to a row
+    private var sectionItems = 0 // sections mode: videos loaded so far, see MAX_SECTION_ITEMS
     private val dismissed: MutableSet<MediaItem> = Collections.newSetFromMap(IdentityHashMap()) // "Not interested" this session
     private var emptyPages = 0 // consecutive loadMore pages that were entirely filtered out
+
+    private class RowPages(var last: MediaGroup) {
+        val pages = ArrayList<MediaGroup>()
+        var loading = false
+        var ended = false
+        var stopped = false // failed, or several pages were entirely filtered out: goes on when the user drags the row again
+        var emptyPages = 0
+        var action: Disposable? = null
+    }
 
     /** False for feeds that must show everything (History). */
     var filterEnabled = true
@@ -160,6 +175,7 @@ class FeedView(context: Context) : FrameLayout(context) {
         hasContent = false
         rawGroups = emptyList(); extraPages.clear(); dismissed.clear(); emptyPages = 0; setPaused(false)
         moreAction?.dispose(); loadingMore = false
+        resetRows()
         errorBox.visibility = View.GONE
         moreLoader.visibility = View.GONE
         recycler.visibility = View.INVISIBLE // a stale list must not stay live (touch / accessibility) while loading
@@ -195,10 +211,38 @@ class FeedView(context: Context) : FrameLayout(context) {
         rawGroups = nonEmpty
         rawSections = sections
         extraPages.clear()
+        resetRows()
+        if (sections) sectionItems = nonEmpty.sumOf { it.mediaItems.orEmpty().size }
         emptyPages = 0
         // Continue the main results group (the first one that can page), not just whichever came last.
         if (!sections) lastGroup = nonEmpty.firstOrNull { it.nextPageKey != null } ?: nonEmpty.first()
         render()
+    }
+
+    /** Adds rows below the current ones: a part of the first page of a feed of rows. Further pages load as the user scrolls. */
+    fun addSections(part: SectionList) {
+        val first = !hasContent
+        val added = addRows(part)
+        if (first && (added || nextSections != null)) { loadFailed = false; endReached = false; hasContent = true }
+        if (hasContent) render() else showEmpty()
+    }
+
+    /** True if it has rows (the filters may still hide them). */
+    private fun addRows(part: SectionList): Boolean {
+        val rows = part.groups.filter { !it?.mediaItems.isNullOrEmpty() }
+        rawSections = true
+        rawGroups = rawGroups + rows
+        sectionItems += rows.sumOf { it.mediaItems.orEmpty().size }
+        nextSections = part.takeIf { it.hasNextPage() }
+        return rows.isNotEmpty()
+    }
+
+    private fun resetRows() {
+        rowPages.values.forEach { it.action?.dispose() }
+        rowPages.clear()
+        nextSections = null
+        sectionItems = 0
+        sectionsAdapter.forgetPositions()
     }
 
     // A background change (AI slop list loaded, a channel lookup found a listed channel): re-filter while shown.
@@ -244,9 +288,10 @@ class FeedView(context: Context) : FrameLayout(context) {
                 recycler.layoutManager = list
                 recycler.adapter = sectionsAdapter
             }
-            val rows = rawGroups.map { it to visible(it.mediaItems) }.filter { it.second.isNotEmpty() }
+            val rows = rawGroups.map { it to rowItems(it) }.filter { it.second.isNotEmpty() }
             sectionsAdapter.update(rows)
             if (rows.isEmpty()) showAllHidden()
+            recycler.post { maybeLoadMore() }
         } else {
             if (!flat || recycler.adapter !== gridAdapter) {
                 flat = true
@@ -261,6 +306,13 @@ class FeedView(context: Context) : FrameLayout(context) {
         }
     }
 
+    /** What a row shows: the videos it came with and those loaded since. */
+    private fun rowItems(g: MediaGroup): List<MediaItem> {
+        val first = visible(g.mediaItems)
+        val more = rowPages[g]?.pages ?: return first
+        return first + more.flatMap { visible(it.mediaItems) }
+    }
+
     /** Content exists but every item is filtered: say so (paging, if any, carries on behind the message). */
     private fun showAllHidden() {
         showState(R.drawable.ic_filter, context.getString(R.string.filters_all_hidden), false)
@@ -272,8 +324,9 @@ class FeedView(context: Context) : FrameLayout(context) {
     }
 
     private fun maybeLoadMore() {
-        if (flat && !loadingMore && !loadFailed && !endReached &&
-            grid.findLastVisibleItemPosition() >= gridAdapter.itemCount - 8) loadMore()
+        if (!hasContent || loadingMore || loadFailed || endReached) return
+        if (flat) { if (grid.findLastVisibleItemPosition() >= gridAdapter.itemCount - 8) loadMore() }
+        else if (list.findLastVisibleItemPosition() >= sectionsAdapter.itemCount - 2) loadMoreRows()
     }
 
     private fun loadMore() {
@@ -285,18 +338,16 @@ class FeedView(context: Context) : FrameLayout(context) {
         moreAction = Repo.continueGroup(g).subscribe({ next ->
             got = true
             val items = next.mediaItems
+            var added = false
             if (!items.isNullOrEmpty()) {
                 extraPages.add(next)
                 val shown = visible(items)
-                if (shown.isNotEmpty()) { gridAdapter.append(shown); errorBox.visibility = View.GONE; emptyPages = 0 } else emptyPages++
+                if (shown.isNotEmpty()) { gridAdapter.append(shown); errorBox.visibility = View.GONE; added = true }
                 lastGroup = next // paging follows the raw page, whatever the filters hid
             } else {
                 endReached = true // end of feed (judged on the raw page)
             }
-            loadingMore = false
-            moreLoader.visibility = View.GONE
-            if (emptyPages >= MAX_EMPTY_PAGES) { loadFailed = true; emptyPages = 0; if (!endReached) setPaused(true) } // wait for a scroll or the button
-            else recycler.post { maybeLoadMore() }
+            pageLoaded(added)
         }, {
             loadingMore = false
             moreLoader.visibility = View.GONE
@@ -306,9 +357,63 @@ class FeedView(context: Context) : FrameLayout(context) {
         })
     }
 
-    fun dispose() { moreAction?.dispose() }
+    /** The next page of rows. */
+    private fun loadMoreRows() {
+        val page = nextSections
+        if (page == null || sectionItems >= MAX_SECTION_ITEMS) return
+        loadingMore = true
+        moreLoader.visibility = View.VISIBLE
+        val before = sectionsAdapter.itemCount
+        var got = false
+        moreAction = Repo.moreSections(page).subscribe({ part ->
+            got = true
+            if (addRows(part)) render()
+        }, {
+            loadingMore = false
+            moreLoader.visibility = View.GONE
+            loadFailed = true // nextSections is still this page: scrolling again retries
+        }, {
+            if (!got || nextSections == null) endReached = true
+            pageLoaded(sectionsAdapter.itemCount > before)
+        })
+    }
 
-    private companion object { const val MAX_EMPTY_PAGES = 5 }
+    /** @param added false if the filters hid the whole page */
+    private fun pageLoaded(added: Boolean) {
+        if (added) emptyPages = 0 else if (!endReached) emptyPages++
+        loadingMore = false
+        moreLoader.visibility = View.GONE
+        if (emptyPages >= MAX_EMPTY_PAGES) { loadFailed = true; emptyPages = 0; setPaused(true) } // wait for a scroll or the button
+        else recycler.post { maybeLoadMore() }
+    }
+
+    /** The user got near the end of a row: adds the row's next page. [retry]: also if that failed before. */
+    private fun loadMoreInRow(g: MediaGroup, retry: Boolean) {
+        if (!hasContent) return // an old row, still laid out while another feed loads
+        val row = rowPages.getOrPut(g) { RowPages(g) }
+        if (retry) row.stopped = false
+        if (row.loading || row.ended || row.stopped || row.last.nextPageKey == null || sectionItems >= MAX_SECTION_ITEMS) return
+        row.loading = true
+        row.action = Repo.continueGroup(row.last).subscribe({ next ->
+            row.loading = false
+            val items = next.mediaItems.orEmpty()
+            if (items.isEmpty()) { row.ended = true; return@subscribe }
+            row.pages.add(next)
+            row.last = next
+            sectionItems += items.size
+            if (visible(items).isNotEmpty()) { row.emptyPages = 0; sectionsAdapter.extend(g, rowItems(g)) }
+            else if (++row.emptyPages < MAX_EMPTY_PAGES) loadMoreInRow(g, false)
+            else { row.emptyPages = 0; row.stopped = true }
+        }, { row.loading = false; row.stopped = true })
+    }
+
+    fun dispose() { moreAction?.dispose(); rowPages.values.forEach { it.action?.dispose() } }
+
+    private companion object {
+        const val MAX_EMPTY_PAGES = 5
+        /** Home never ends, and what is loaded stays in memory: stop here. */
+        const val MAX_SECTION_ITEMS = 2000
+    }
 }
 
 /** Vertical list of rows: section title + horizontal card row. */
@@ -316,13 +421,16 @@ class SectionsAdapter(
     private val context: Context,
     private val onClick: (MediaItem) -> Unit,
     private val onLongClick: ((MediaItem) -> Unit)? = null,
+    /** A row is (nearly) scrolled to its end. The flag is set when the user just let go of it. */
+    private val onRowEnd: (MediaGroup, Boolean) -> Unit = { _, _ -> },
 ) : RecyclerView.Adapter<SectionsAdapter.RowHolder>() {
 
-    private class Row(val group: MediaGroup, val items: List<MediaItem>)
+    private class Row(val group: MediaGroup, var items: List<MediaItem>)
 
     private val rows = ArrayList<Row>()
     private val pool = RecyclerView.RecycledViewPool()
     private val cardWidth = dp(context, 220 + 16) // card padding included
+    private val positions = IdentityHashMap<MediaGroup, Parcelable>() // how far the rows that are off screen are scrolled
 
     private fun sameItems(a: List<MediaItem>, b: List<MediaItem>): Boolean {
         if (a === b) return true
@@ -345,7 +453,19 @@ class SectionsAdapter(
         }
     }
 
-    class RowHolder(v: LinearLayout, val title: TextView, val row: RecyclerView, val adapter: CardAdapter) : RecyclerView.ViewHolder(v)
+    /** Adds videos to the end of a row: [items] starts with those it has. */
+    fun extend(g: MediaGroup, items: List<MediaItem>) {
+        val i = rows.indexOfFirst { it.group === g }
+        if (i < 0) return
+        rows[i].items = items
+        notifyItemChanged(i, EXTENDED)
+    }
+
+    fun forgetPositions() { positions.clear() }
+
+    class RowHolder(v: LinearLayout, val title: TextView, val row: RecyclerView, val adapter: CardAdapter) : RecyclerView.ViewHolder(v) {
+        var group: MediaGroup? = null
+    }
 
     override fun getItemCount() = rows.size
 
@@ -359,16 +479,26 @@ class SectionsAdapter(
         row.layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
         row.setRecycledViewPool(pool)
         row.clipToPadding = false
-        row.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
-                ImageLoader.setPaused(newState == RecyclerView.SCROLL_STATE_SETTLING)
-            }
-        })
         val adapter = CardAdapter(cardWidth, onClick, onLongClick)
         row.adapter = adapter
         root.addView(title)
         root.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return RowHolder(root, title, row, adapter)
+        val h = RowHolder(root, title, row, adapter)
+        row.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                ImageLoader.setPaused(newState == RecyclerView.SCROLL_STATE_SETTLING)
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) checkEnd(4, true)
+            }
+
+            // Without a movement this is a layout: a row the user hasn't touched only goes on if it doesn't fill the screen.
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) = checkEnd(if (dx > 0) 4 else 1, false)
+
+            private fun checkEnd(ahead: Int, released: Boolean) {
+                val last = (row.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
+                if (last >= 0 && last >= adapter.itemCount - ahead) h.group?.let { onRowEnd(it, released) }
+            }
+        })
+        return h
     }
 
     override fun onBindViewHolder(h: RowHolder, position: Int) {
@@ -378,8 +508,25 @@ class SectionsAdapter(
         h.row.setPadding(m - dp(context, 8), 0, m - dp(context, 8), 0)
         h.title.text = r.group.title ?: ""
         h.title.visibility = if (r.group.title.isNullOrBlank()) View.GONE else View.VISIBLE
+        h.group = r.group
         h.adapter.setItems(r.items)
+        // A reused row keeps the place of the one it showed before.
+        val place = positions.remove(r.group)
+        if (place != null) h.row.layoutManager!!.onRestoreInstanceState(place) else h.row.scrollToPosition(0)
     }
+
+    override fun onBindViewHolder(h: RowHolder, position: Int, payloads: List<Any>) {
+        if (payloads.isNotEmpty() && h.group === rows[position].group) h.adapter.update(rows[position].items)
+        else onBindViewHolder(h, position)
+    }
+
+    override fun onViewRecycled(h: RowHolder) {
+        val g = h.group ?: return
+        h.group = null
+        if (rows.any { it.group === g }) h.row.layoutManager!!.onSaveInstanceState()?.let { positions[g] = it }
+    }
+
+    private companion object { val EXTENDED = Any() }
 }
 
 private fun MediaItem.isBlankCard() =

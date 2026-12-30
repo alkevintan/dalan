@@ -23,6 +23,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.tabs.TabLayout
+import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import io.reactivex.disposables.Disposable
 
 /**
@@ -34,20 +35,20 @@ import io.reactivex.disposables.Disposable
  * destination, Topics, which holds them as tabs.
  */
 class MainActivity : ThemedActivity() {
-    internal enum class Tab(val label: Int, val icon: Int, val topic: Boolean) {
-        HOME(R.string.home, R.drawable.ic_nav_home, false),
+    /** [rows]: the feed of titled rows it shows ([MediaGroup.getType]), null for a grid. */
+    internal enum class Tab(val label: Int, val icon: Int, val topic: Boolean, val rows: Int? = null) {
+        HOME(R.string.home, R.drawable.ic_nav_home, false, MediaGroup.TYPE_HOME),
         SUBS(R.string.subscriptions, R.drawable.ic_nav_subscriptions, false),
         HISTORY(R.string.history, R.drawable.ic_nav_history, false),
         PLAYLISTS(R.string.playlists, R.drawable.ic_nav_playlists, false),
-        MUSIC(R.string.music, R.drawable.ic_nav_music, true),
-        GAMING(R.string.gaming, R.drawable.ic_nav_gaming, true),
-        NEWS(R.string.news, R.drawable.ic_nav_news, true),
-        SPORTS(R.string.sports, R.drawable.ic_nav_sports, true),
-        LIVE(R.string.live, R.drawable.ic_nav_live, true);
+        MUSIC(R.string.music, R.drawable.ic_nav_music, true, MediaGroup.TYPE_MUSIC),
+        GAMING(R.string.gaming, R.drawable.ic_nav_gaming, true, MediaGroup.TYPE_GAMING),
+        NEWS(R.string.news, R.drawable.ic_nav_news, true, MediaGroup.TYPE_NEWS),
+        SPORTS(R.string.sports, R.drawable.ic_nav_sports, true, MediaGroup.TYPE_SPORTS),
+        LIVE(R.string.live, R.drawable.ic_nav_live, true, MediaGroup.TYPE_LIVE);
 
         /** Needs an account. */
         val personal get() = this == SUBS || this == HISTORY || this == PLAYLISTS
-        val sections get() = !personal
     }
 
     private lateinit var feed: FeedView
@@ -79,6 +80,7 @@ class MainActivity : ThemedActivity() {
         feed = FeedView(this)
         search = SearchField(this) { startSearch(it) }
         shell = LinearLayout(this)
+        shell.isBaselineAligned = false // else it measures the feed beside the rail twice, first with no width limit, which moves scrolled rows
         setContentView(shell)
 
         val saved = savedInstanceState?.getString("tab")?.let { n -> Tab.values().firstOrNull { it.name == n } }
@@ -268,8 +270,8 @@ class MainActivity : ThemedActivity() {
 
     /** Offers Home only if it actually returns rows (it is empty when logged out). */
     private fun probeHome() {
-        homeProbe = Repo.home().subscribe({ groups ->
-            if (!homeShown && groups.any { !it.mediaItems.isNullOrEmpty() }) {
+        homeProbe = Repo.sections(MediaGroup.TYPE_HOME).subscribe({ part ->
+            if (!homeShown && part.groups.any { !it?.mediaItems.isNullOrEmpty() }) {
                 homeShown = true
                 buildShell()
                 homeProbe?.dispose()
@@ -303,21 +305,19 @@ class MainActivity : ThemedActivity() {
         feed.filterEnabled = tab != Tab.HISTORY && tab != Tab.PLAYLISTS && !channels // the user's own records: never hide anything in them
         feed.showLoading()
         feed.holdsChannels = channels
+        val onError = { e: Throwable -> feed.showError(e.message) { load() } }
+        val rows = tab.rows
+        if (rows != null) {
+            var got = false
+            loadAction = Repo.sections(rows).subscribe({ got = true; feed.addSections(it) }, onError, { if (!got) feed.showEmpty() })
+            return
+        }
         val source = when (tab) {
-            Tab.HOME -> Repo.home()
-            Tab.SUBS -> if (channels) Repo.subscribedChannels() else Repo.subscriptions()
             Tab.HISTORY -> Repo.history()
             Tab.PLAYLISTS -> Repo.playlists()
-            Tab.MUSIC -> Repo.music()
-            Tab.GAMING -> Repo.gaming()
-            Tab.NEWS -> Repo.news()
-            Tab.SPORTS -> Repo.sports()
-            Tab.LIVE -> Repo.live()
+            else -> if (channels) Repo.subscribedChannels() else Repo.subscriptions()
         }
-        loadAction = source.subscribe(
-            { groups -> feed.showGroups(groups, sections = tab.sections) },
-            { e -> feed.showError(e.message) { load() } },
-        )
+        loadAction = source.subscribe({ groups -> feed.showGroups(groups, sections = false) }, onError)
     }
 
     private fun startSearch(q: String) {

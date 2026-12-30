@@ -6,6 +6,7 @@ import androidx.annotation.Nullable;
 import com.liskovsoft.mediaserviceinterfaces.ContentService;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
+import com.liskovsoft.mediaserviceinterfaces.data.SectionList; // DALAN
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.youtubeapi.actions.ActionsService;
@@ -484,6 +485,125 @@ class YouTubeContentService implements ContentService {
             groups = groupsAndKey != null ? groupsAndKey.getFirst() : null;
             nextKey = groupsAndKey != null ? groupsAndKey.getSecond() : null;
         }
+    }
+
+    /** DALAN: a part of a page. The last part also knows how to go on, with what the stop conditions of emitGroupsPartial() need. */
+    private static final class SectionPage implements SectionList {
+        private final List<MediaGroup> groups;
+        private String nextKey; // null: no page after this one, or not the last part
+        private int type;
+        private String firstTitle; // of the feed
+        private boolean titleChanged;
+        private int page;
+
+        SectionPage(List<MediaGroup> groups) {
+            this.groups = groups;
+        }
+
+        @Override
+        public List<MediaGroup> getGroups() {
+            return groups;
+        }
+
+        @Override
+        public boolean hasNextPage() {
+            return nextKey != null;
+        }
+    }
+
+    /** DALAN */
+    @Override
+    public Observable<SectionList> getSectionsObserve(int type) {
+        return RxHelper.create(emitter -> {
+            checkSigned();
+
+            kotlin.Pair<List<MediaGroup>, String> first;
+            switch (type) {
+                case MediaGroup.TYPE_HOME: first = getBrowseService2().getHome(); break;
+                case MediaGroup.TYPE_MUSIC:
+                    MediaGroup liked = getBrowseService2().getLikedMusic();
+                    if (liked != null && !liked.isEmpty()) {
+                        emitter.onNext(new SectionPage(Collections.singletonList(liked)));
+                    }
+                    first = getBrowseService2().getMusic();
+                    break;
+                case MediaGroup.TYPE_NEWS: first = getBrowseService2().getNews(); break;
+                case MediaGroup.TYPE_GAMING: first = getBrowseService2().getGaming(); break;
+                case MediaGroup.TYPE_SPORTS: first = getBrowseService2().getSports(); break;
+                case MediaGroup.TYPE_LIVE: first = getBrowseService2().getLive(); break;
+                default: throw new IllegalArgumentException("Not a feed of rows: " + type);
+            }
+
+            if (first != null) {
+                emitSectionPage(emitter, first, null);
+            }
+            emitter.onComplete();
+        });
+    }
+
+    /** DALAN */
+    @Override
+    public Observable<SectionList> continueSectionsObserve(SectionList page) {
+        return RxHelper.create(emitter -> {
+            SectionPage previous = (SectionPage) page;
+            checkSigned();
+
+            kotlin.Pair<List<MediaGroup>, String> next = getBrowseService2().continueSectionList(previous.nextKey, previous.type);
+            if (next == null) {
+                RxHelper.onError(emitter, "Couldn't load the next rows");
+                return;
+            }
+
+            emitSectionPage(emitter, next, previous);
+            emitter.onComplete();
+        });
+    }
+
+    /** DALAN: one turn of the loop in emitGroupsPartial(emitter, Pair), with the same stop conditions. */
+    private void emitSectionPage(ObservableEmitter<SectionList> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey, @Nullable SectionPage previous) {
+        List<MediaGroup> groups = groupsAndKey.getFirst();
+        String title = getFirstTitle(groups);
+        boolean sameTitle = previous == null || Helpers.equals(previous.firstTitle, title);
+
+        if (groups == null || groups.isEmpty() || (previous != null && title != null && sameTitle && previous.titleChanged)) {
+            emitter.onNext(new SectionPage(Collections.emptyList())); // the end, or the feed has started over
+            return;
+        }
+
+        List<MediaGroup> collector = new ArrayList<>();
+        for (MediaGroup group : groups) { // Preserve positions
+            if (group == null) {
+                continue;
+            }
+            if (!group.isEmpty()) {
+                collector.add(group);
+                continue;
+            }
+            // Contains Chips (nested sections)? Takes a request, so show what there is.
+            if (!collector.isEmpty()) {
+                emitter.onNext(new SectionPage(collector));
+                collector = new ArrayList<>();
+            }
+            if (emitter.isDisposed()) {
+                return;
+            }
+            List<MediaGroup> sections = getBrowseService2().continueEmptyGroup(group);
+            if (sections != null) {
+                collector.addAll(sections);
+            }
+        }
+
+        SectionPage last = new SectionPage(collector);
+        MediaGroup firstGroup = groups.get(0);
+        last.type = firstGroup != null ? firstGroup.getType() : previous != null ? previous.type : MediaGroup.TYPE_UNDEFINED;
+        last.firstTitle = previous != null ? previous.firstTitle : title;
+        last.titleChanged = previous != null && (previous.titleChanged || !sameTitle);
+        last.page = previous != null ? previous.page + 1 : 1;
+        String nextKey = groupsAndKey.getSecond();
+        // Without a key of its own a list answers with its first row's key (see SectionListContinuation.getContinuationToken).
+        boolean rowKey = firstGroup != null && Helpers.equals(nextKey, firstGroup.getNextPageKey());
+        last.nextKey = last.page < MAX_SECTION_LIST_PAGES && !rowKey ? nextKey : null;
+        emitter.onNext(last);
     }
 
     @Nullable

@@ -11,6 +11,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.ChannelTab
@@ -38,6 +40,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
+import com.liskovsoft.mediaserviceinterfaces.data.SectionList
 import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo
 import io.reactivex.subjects.PublishSubject
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences
@@ -652,6 +655,97 @@ class ScreensTest {
 
     private fun openChannel() = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, "UCSJ4gkVC6NrvII8umztf0Ow"))
 
+    private fun page(next: Boolean, vararg g: MediaGroup): SectionList = fake(mapOf("getGroups" to g.toList(), "hasNextPage" to next))
+
+    private fun pagedGroup(title: String?, ids: IntRange, next: String?): MediaGroup =
+        fake(mapOf("getTitle" to title, "getMediaItems" to ArrayList(ids.map { video(it) }), "getNextPageKey" to next))
+
+    private fun rowsOf(a: MainActivity): RecyclerView = a.find<FeedView>()!!.find(RecyclerView::class.java)!!
+
+    /** The feed of rows at [i], scrolled into view. */
+    private fun rowAt(list: RecyclerView, i: Int): RecyclerView {
+        list.scrollToPosition(i); idle()
+        return (list.findViewHolderForAdapterPosition(i) as SectionsAdapter.RowHolder).row
+    }
+
+    @Test fun rowsLoadMoreDownAndSideways() {
+        for (q in listOf(phone, tablet)) {
+            size(q, false)
+            val asked = ArrayList<SectionList>()
+            val first = page(true, *(0..5).map { pagedGroup("Row $it", it * 10..it * 10 + 9, if (it == 0) "more" else null) }.toTypedArray())
+            val second = page(true, *(6..11).map { pagedGroup("Row $it", it * 10..it * 10 + 9, null) }.toTypedArray())
+            var down: Observable<SectionList> = Observable.error(java.io.IOException("offline"))
+            var sideAsked = 0
+            var side: Observable<MediaGroup> = Observable.error(java.io.IOException("offline"))
+            RxJavaPlugins.setIoSchedulerHandler { Schedulers.trampoline() }
+            Repo.contentForTest = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ContentService::class.java)) { _, m, args ->
+                when (m.name) {
+                    "getSectionsObserve" -> if (args[0] == MediaGroup.TYPE_MUSIC) Observable.just(first) else Observable.empty<SectionList>()
+                    "continueSectionsObserve" -> { asked.add(args[0] as SectionList); down }
+                    "continueGroupObserve" -> { sideAsked++; side }
+                    else -> null
+                }
+            } as ContentService
+            val a = start<MainActivity>()
+            val list = rowsOf(a)
+            assertEquals(6, list.adapter!!.itemCount)
+            assertEquals("nothing more until the user scrolls", 0, asked.size + sideAsked)
+
+            // Down: fails, then goes on with the same page at the next scroll, until a page has no rows.
+            list.scrollToPosition(5); idle()
+            assertEquals(1, asked.size); assertEquals(6, list.adapter!!.itemCount)
+            list.scrollBy(0, -400); idle(); assertEquals("not while scrolling away", 1, asked.size)
+            down = Observable.just(second)
+            list.scrollBy(0, 400); idle()
+            assertEquals(12, list.adapter!!.itemCount); assertTrue(asked.all { it === first || it === second }); assertTrue(asked[1] === first)
+            down = Observable.just(page(false))
+            list.scrollToPosition(11); idle(); list.scrollBy(0, 50); idle()
+            assertTrue(asked.last() === second)
+            val n = asked.size
+            list.scrollBy(0, -300); idle(); list.scrollBy(0, 300); idle()
+            assertEquals("the end", n, asked.size); assertEquals(12, list.adapter!!.itemCount)
+
+            // Sideways: the row grows in place, and only that row.
+            var row = rowAt(list, 0)
+            assertEquals(0, sideAsked)
+            side = Observable.just(pagedGroup(null, 100..109, null))
+            row.scrollBy(1400, 0); idle()
+            assertEquals(1, sideAsked); assertEquals(20, row.adapter!!.itemCount)
+            assertTrue("kept its place", (row.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition() >= 4)
+            row.scrollBy(5000, 0); idle(); assertEquals("no key, no request", 1, sideAsked)
+
+            // Another row doesn't take over its place, and it is still there on the way back.
+            fun where(r: RecyclerView) = (0 until r.childCount).map { r.getChildAt(it) }.associate { r.getChildAdapterPosition(it) to it.left }.toSortedMap().toString() + " w=${r.width} pad=${r.paddingLeft}"
+            val place = where(row)
+            for (i in 6..11) { row = rowAt(list, i); assertEquals(0, (row.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()) }
+            row = rowAt(list, 0)
+            assertEquals(20, row.adapter!!.itemCount); assertEquals(place, where(row))
+
+            // Leaving the tab drops it all.
+            a.find<FeedView>()!!.showLoading(); a.find<FeedView>()!!.addSections(page(false, pagedGroup("New", 0..9, null))); idle()
+            assertEquals(1, list.adapter!!.itemCount)
+        }
+    }
+
+    /** Rows arrive in parts, and a page that the filters hide completely doesn't end the feed. */
+    @Test fun rowsInPartsAndHiddenPages() {
+        size(tablet, false)
+        val hidden = fake<MediaItem>(mapOf("getType" to MediaItem.TYPE_VIDEO, "getVideoId" to "hidden00001", "getTitle" to "Spoilers", "getChannelId" to "UChidden", "getAuthor" to "Nope"))
+        Filters.blockChannel("UChidden", "Nope")
+        var pages = 0
+        answer("getSectionsObserve" to Observable.just(page(false, pagedGroup("A", 0..9, null)), page(true, pagedGroup("B", 10..19, null))),
+            "continueSectionsObserve" to Observable.defer {
+                pages++
+                Observable.just(if (pages < 3) page(true, group("Hidden", listOf(hidden))) else page(false, pagedGroup("C", 20..29, null)))
+            })
+        val a = start<MainActivity>()
+        assertEquals("two rows don't fill the screen", 3, pages)
+        assertEquals(3, rowsOf(a).adapter!!.itemCount)
+        answer("getSectionsObserve" to Observable.empty<SectionList>())
+        a.find<NavigationBarView>()!!.let { it.selectedItemId = it.menu.getItem(it.menu.size() - 1).itemId }; idle()
+        assertTrue(a.getString(R.string.empty) in a.window.decorView.texts())
+    }
+
     @Test fun aTabLoadsOnceAndCanBeRetried() {
         size(phone, false)
         var loads = 0
@@ -754,8 +848,11 @@ class ScreensTest {
         Repo.signedInForTest = false
         ContentLanguage.apply("", "")
         var loads = 0
-        val feed = Observable.defer { loads++; Observable.just(rows()) }
-        answer("getHomeObserve" to Observable.empty<List<MediaGroup>>(), *listOf("Music", "Gaming", "News", "Sports", "Live").map { "get${it}Observe" to feed }.toTypedArray())
+        val feed = Observable.defer { loads++; Observable.just(page(false, *rows().toTypedArray())) }
+        RxJavaPlugins.setIoSchedulerHandler { Schedulers.trampoline() }
+        Repo.contentForTest = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ContentService::class.java)) { _, m, args ->
+            if (m.name != "getSectionsObserve") null else if (args[0] == MediaGroup.TYPE_HOME) Observable.empty<SectionList>() else feed
+        } as ContentService
         val c = build(MainActivity::class.java).setup(); idle()
         assertEquals(1, loads)
         c.pause(); c.resume(); idle(); assertEquals(1, loads)
@@ -813,7 +910,7 @@ class ScreensTest {
             size(q, dark)
             Settings.get(RuntimeEnvironment.getApplication()).subscriptionsAsChannels = false
             var channelLoads = 0
-            answer("getHomeObserve" to Observable.just(rows()), "getSubscriptionsObserve" to Observable.just(group(null, (0..11).map { video(it) })),
+            answer("getSectionsObserve" to Observable.just(page(false, *rows().toTypedArray())), "getSubscriptionsObserve" to Observable.just(group(null, (0..11).map { video(it) })),
                 "getSubscribedChannelsByNewContentObserve" to Observable.defer { channelLoads++; Observable.just(group(null, subscriptions + subscription(20, "Leads nowhere", key = null))) },
                 "getHistoryObserve" to Observable.just(group(null, listOf(video(2)))))
             val a = start<MainActivity>()

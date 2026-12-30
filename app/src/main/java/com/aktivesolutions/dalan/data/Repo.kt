@@ -11,6 +11,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
 import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo
+import com.liskovsoft.mediaserviceinterfaces.data.SectionList
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
@@ -43,15 +44,17 @@ object Repo {
     /** Item handed to the next activity (MediaItem isn't Parcelable). Only valid momentarily. */
     @Volatile var pendingItem: MediaItem? = null
 
-    /** Empty for a logged-out user (SmartTube's BrowsePresenter switches to Music on first run for that reason). */
-    fun home(): Observable<List<MediaGroup>> = feed(content.homeObserve)
+    /**
+     * The first page of a feed of titled rows: [MediaGroup.TYPE_HOME], or a topic (MUSIC, GAMING, NEWS, SPORTS, LIVE), which works without an
+     * account. (WEB FEtrending is probably retired by YouTube, so no Trending.) It arrives in one or more parts; the last one leads to
+     * [moreSections]. Home is empty for a logged-out user (SmartTube's BrowsePresenter switches to Music on first run for that reason).
+     */
+    fun sections(type: Int): Observable<SectionList> = parts(content.getSectionsObserve(type).doOnNext { AiSlop.prefetch(it.groups) })
 
-    // Topic feeds that work without an account. (WEB FEtrending is probably retired by YouTube, so no Trending.)
-    fun music(): Observable<List<MediaGroup>> = feed(content.musicObserve)
-    fun gaming(): Observable<List<MediaGroup>> = feed(content.gamingObserve)
-    fun news(): Observable<List<MediaGroup>> = feed(content.newsObserve)
-    fun sports(): Observable<List<MediaGroup>> = feed(content.sportsObserve)
-    fun live(): Observable<List<MediaGroup>> = feed(content.liveObserve)
+    /** The page of rows after [page], in one or more parts. No rows: that was the last page. */
+    fun moreSections(page: SectionList): Observable<SectionList> =
+        parts(content.continueSectionsObserve(page).doOnNext { AiSlop.prefetch(it.groups) })
+
     fun search(q: String): Observable<List<MediaGroup>> = feed(content.getSearchObserve(q))
     fun channel(item: MediaItem): Observable<List<MediaGroup>> = feed(content.getChannelObserve(item))
     fun channel(channelId: String): Observable<List<MediaGroup>> = feed(content.getChannelObserve(channelId))
@@ -228,27 +231,31 @@ object Repo {
 
     /**
      * Accumulates the first few partial emissions into one list, then stops (disposing the upstream, whose
-     * paging loop checks isDisposed, see THIRD_PARTY.md patch 4).
-     *  - completes without emitting -> one empty list (the UI shows its empty state instead of spinning forever)
-     *  - no first emission within [TIMEOUT_S] -> TimeoutException (the UI shows the error state)
-     *  - an error after content was already delivered is swallowed (keep what we have)
+     * paging loop checks isDisposed, see THIRD_PARTY.md patch 4). Completes without emitting -> one empty list (the UI shows its empty
+     * state instead of spinning forever).
      */
     private fun feed(o: Observable<List<MediaGroup>>): Observable<List<MediaGroup>> =
+        // AI slop filter (opt-in): look up the page's unknown channel handles before showing it (io thread, <= ~1.5 s).
+        parts(o.take(FEED_PARTIALS.toLong()).doOnNext { AiSlop.prefetch(it) })
+            .defaultIfEmpty(emptyList())
+            .scan(emptyList<MediaGroup>()) { acc, next -> acc + next }
+            .skip(1)
+
+    /**
+     * For content that arrives in parts:
+     *  - no first part within [TIMEOUT_S] -> TimeoutException (the UI shows the error state)
+     *  - an error after content was already delivered is swallowed (keep what we have)
+     */
+    private fun <T> parts(o: Observable<T>): Observable<T> =
         Observable.defer {
             val got = AtomicBoolean(false)
             ui(
-                o.take(FEED_PARTIALS.toLong())
-                    // AI slop filter (opt-in): look up the page's unknown channel handles before showing it (io thread, <= ~1.5 s).
-                    .doOnNext { AiSlop.prefetch(it) }
-                    .doOnNext { got.set(true) }
+                o.doOnNext { got.set(true) }
                     .timeout(
                         Observable.timer(TIMEOUT_S, TimeUnit.SECONDS),
-                        Function<List<MediaGroup>, Observable<Long>> { Observable.never() }
+                        Function<T, Observable<Long>> { Observable.never() }
                     )
                     .onErrorResumeNext { e: Throwable -> if (got.get()) Observable.empty() else Observable.error(e) }
-                    .defaultIfEmpty(emptyList())
-                    .scan(emptyList<MediaGroup>()) { acc, next -> acc + next }
-                    .skip(1)
             )
         }
 }
