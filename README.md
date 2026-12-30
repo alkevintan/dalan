@@ -7,7 +7,7 @@ It resolves streams with SmartTube's [MediaServiceCore](https://github.com/yulis
 and plays them through SmartTube's ExoPlayer fork, which handles DASH, HLS and YouTube's SABR protocol.
 No Google account or Google Play Services is needed (signing in is optional).
 
-- Package `com.aktivesolutions.dalan`, version 0.9.0
+- Package `com.aktivesolutions.dalan`, version 0.10.0
 - minSdk 21 (Android 5.0), targetSdk 25
 - Native code: `armeabi-v7a`. This runs on 32-bit ARM devices and on 64-bit ARM devices that can run
   32-bit apps, which is most of them before about 2023. It won't run on 64-bit-only devices or on x86.
@@ -39,7 +39,12 @@ No Google account or Google Play Services is needed (signing in is optional).
   - Landscape: the video fills the screen. Portrait: a 16:9 player with the title, channel, views and
     date, an expandable description and the related list below. Leaving fullscreen in landscape puts the related videos in a pane beside the video.
   - The title and channel of the tapped card show at once, before the video has loaded.
-  - Material slider as the seek bar, with the buffered part and a time bubble while dragging, and glyph controls: ±10 s, quality, captions (WebVTT; the icon fills when on),
+  - Double-tap the left or right side of the video to skip 10 s (keep tapping for more); hold it for 2× speed.
+  - **Chapters:** marks on the seek bar, the name of the current chapter, and a list to jump to one.
+  - Times and links in descriptions and comments can be tapped.
+  - Vertical videos can fill the screen in portrait.
+  - **Audio language:** for videos with more than one audio track. The original language plays unless you choose another.
+  - Material slider as the seek bar, with the buffered part and a preview of the video (or the time) while dragging, and glyph controls: ±10 s, quality, captions (WebVTT; the icon fills when on),
     speed 0.5–2× (a text label) and fullscreen.
 - **Background audio** through a foreground service, with a MediaStyle notification and a MediaSession
   (lock-screen and media-key control). It handles audio focus and pauses when headphones are unplugged.
@@ -50,12 +55,19 @@ No Google account or Google Play Services is needed (signing in is optional).
   and channel and playlist pages. Private lists such as Watch later have no link to share.
 - **Sleep timer:** pauses playback after 10 to 60 minutes or at the end of the video, before the queue or autoplay goes on. It is in the player,
   below the title and in the fullscreen bar, and ends when you close the player session.
+- **Picture-in-picture** (Android 8+): leave the app while a video plays and it goes on in a small window. When you close the window, the sound goes on if background play is on. Switch it off in Settings > Playback.
+- **Search filters:** type, upload date, length, live, 4K, HDR, and sorting by views.
+- **Live chat:** read a stream's chat below the video.
 - **Comments:** open them below the video, with replies. Read only; no account needed.
 - **Your playlists** (signed in): browse them, Play all (up to 200 videos), save a video to one or take it out, and create new ones.
+- **Subscribe and unsubscribe** (signed in): the button is next to the channel's name in the player and on the channel page.
+- **Watched progress:** a bar along the bottom of a thumbnail shows how much of the video you have watched, in Dalan or (signed in) elsewhere.
 - **Rate videos** (signed in): Like and Dislike below the video. Long-press a card for "Not interested" or "Don't recommend this channel".
-- **Resume position** for each video (300 most recent), and **autoplay** of the next related video.
-- **Opens links:** `youtube.com/watch`, `youtu.be`, `m.youtube.com` and `/shorts/` URLs, plus text
-  shared from other apps.
+- **Resume position** for each video (500 most recent), and **autoplay** of the next related video.
+- **Watch history** (signed in): videos you watch go to your YouTube history with the position, so other devices can resume them. Switch it off in
+  Settings > Account > Save watch history. Videos you leave within 5 seconds and live streams are not reported.
+- **Opens links:** videos (`youtube.com/watch`, `youtu.be`, `m.youtube.com`, `/shorts/`), channels (`/channel/`, `/@handle`, `/c/`, `/user/`) and
+  playlists, also in text shared from other apps.
 - **Content filters:** Settings > Content filters. Hide videos whose title or channel matches words you choose
   (whole words, accent- and case-insensitive; `zelda*` matches a prefix; several words match as a phrase), for
   example to avoid spoilers. Filters can be limited to titles or channel names and can expire. Long-press any
@@ -175,15 +187,14 @@ https://registry.aktivesolutions.com/repo?fingerprint=90A043263B2788E17BD12B9DAA
 ```
 Or sideload the APK from [GitHub Releases](https://github.com/alkevintan/dalan/releases), for example:
 ```
-adb install -r dalan-0.9.0.apk
+adb install -r dalan-0.10.0.apk
 ```
 Or copy it to the device (LocalSend, USB, a download) and open it with "Install unknown apps" allowed.
 
 ## Known limits
-- **What signing in doesn't cover:** no writing or rating comments, no subscribing, and playlists can't be renamed, reordered or deleted.
+- **What signing in doesn't cover:** no writing or rating comments, and playlists can't be renamed, reordered or deleted.
   YouTube has no "Interested" signal that MediaServiceCore can send; Like is the closest. The refresh token is stored unencrypted in a file in the app's internal storage by
-  MediaServiceCore (`allowBackup` is off). Dalan doesn't report watch history, so videos watched in Dalan
-  won't appear in History.
+  MediaServiceCore (`allowBackup` is off).
 - **The resolver depends on YouTube internals and *will* break when YouTube changes** (n-sig, PoToken,
   client versions, SABR). To refresh it:
   1. Clone newer MediaServiceCore, SharedModules and SmartTube.
@@ -197,7 +208,7 @@ Or copy it to the device (LocalSend, USB, a download) and open it with "Install 
 - **Cronet isn't shipped.** Networking uses only plain OkHttp / HttpURLConnection, which keeps the APK
   smaller and avoids depending on Play Services.
 - **Not fully handled yet:** live streams, DVR and Shorts feeds are only lightly handled. Captions are
-  side-loaded WebVTT; auto-translate isn't offered.
+  side-loaded WebVTT; the list also has the automatic and translated ones that YouTube offers. Live chat is read only.
 - **APK size:** about 12 MB, most of it the V8 engine (`libj2v8.so`).
 
 ## Licence
