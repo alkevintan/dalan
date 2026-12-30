@@ -26,7 +26,7 @@ class YouTubeLiveChatService implements LiveChatService {
     public Observable<ChatItem> openLiveChatObserve(String chatKey) {
         return RxHelper.createLong(emitter -> {
             mLiveChatServiceInt.openLiveChat(
-                    chatKey, emitter::onNext
+                    chatKey, emitter::onNext, emitter::isDisposed // DALAN: isDisposed
             );
 
             emitter.onComplete();

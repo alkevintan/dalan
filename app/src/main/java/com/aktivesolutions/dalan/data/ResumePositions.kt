@@ -4,7 +4,7 @@ package com.aktivesolutions.dalan.data
  * Pure LRU map of videoId -> (positionMs, durationMs), capped at [cap] entries.
  * Serialises to a compact string so it can live in a single SharedPreferences value.
  */
-class ResumePositions(private val cap: Int = 300) {
+class ResumePositions(private val cap: Int = CAP) {
     data class Entry(val positionMs: Long, val durationMs: Long)
 
     private val map = LinkedHashMap<String, Entry>() // insertion order == recency (oldest first)
@@ -20,11 +20,13 @@ class ResumePositions(private val cap: Int = 300) {
         return e.positionMs
     }
 
-    /** Stores a position; removes the entry if the video is (nearly) finished or at the very start. */
-    fun put(videoId: String, positionMs: Long, durationMs: Long, minRemainingMs: Long = 30_000) {
+    /** How much of the video has been watched, 0 to 1. Null if that isn't known. */
+    fun watched(videoId: String): Float? = map[videoId]?.takeIf { it.durationMs > 0 }?.let { (it.positionMs.toFloat() / it.durationMs).coerceIn(0f, 1f) }
+
+    /** Stores a position, also of a finished video: [resumeFor] starts that over. At the very start there is nothing to keep. */
+    fun put(videoId: String, positionMs: Long, durationMs: Long) {
         map.remove(videoId)
-        val nearEnd = durationMs > 0 && durationMs - positionMs < minRemainingMs
-        if (positionMs < 5_000 || nearEnd) return
+        if (positionMs < 5_000) return
         map[videoId] = Entry(positionMs, durationMs)
         while (map.size > cap) {
             val eldest = map.entries.iterator()
@@ -40,7 +42,9 @@ class ResumePositions(private val cap: Int = 300) {
     fun serialize(): String = map.entries.joinToString(",") { "${it.key}:${it.value.positionMs}:${it.value.durationMs}" }
 
     companion object {
-        fun parse(s: String?, cap: Int = 300): ResumePositions {
+        const val CAP = 500
+
+        fun parse(s: String?, cap: Int = CAP): ResumePositions {
             val r = ResumePositions(cap)
             if (s.isNullOrEmpty()) return r
             for (part in s.split(',')) {

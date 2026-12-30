@@ -41,7 +41,7 @@
     <string name="comments_likes">%1$s likes</string>
     <string name="like">Like</string>
     <string name="dislike">Dislike</string>
-    <string name="like_failed">Couldn\'t update your rating. Check your connection.</string>
+    <string name="like_failed">Couldn\'t update your rating. Try again.</string>
     <string name="save">Save</string>
     <string name="feedback_not_channel">Don\'t recommend this channel</string>
     <string name="feedback_failed">Hidden here, but YouTube couldn\'t be told.</string>
@@ -50,6 +50,8 @@
     <string name="pref_sign_in">Sign in</string>
     <string name="pref_sign_in_sum">Sign in with a code at yt.be/activate</string>
     <string name="pref_signed_in_as">Signed in as %1$s</string>
+    <string name="pref_history">Save watch history</string>
+    <string name="pref_history_sum">Videos you watch here go to your YouTube history, so other devices can resume them and recommendations improve</string>
     <string name="pref_sign_out_title">Sign out?</string>
     <string name="pref_sign_out_msg">Subscriptions and history will no longer be shown in Dalan.</string>
     <string name="pref_sign_out">Sign out</string>
@@ -98,6 +100,8 @@
     <string name="close">Close</string>
     <string name="play_pause">Play/pause</string>
     <string name="notif_channel">Playback</string>
+    <string name="link_unsupported">Dalan can\'t open this link.</string>
+    <string name="channel_not_found">This channel doesn\'t exist.</string>
     <string name="unsupported_item">This item type isn\'t supported in Dalan.</string>
     <string name="no_captions">No captions available.</string>
     <string name="about">About and licenses</string>
@@ -320,4 +324,65 @@
     <string name="tab_playlists">Playlists</string>
     <string name="tab_releases">Releases</string>
     <string name="tab_podcasts">Podcasts</string>
+
+    <!-- Subscriptions -->
+    <string name="subscribe">Subscribe</string>
+    <string name="subscribed">Subscribed</string>
+    <string name="unsubscribe">Unsubscribe</string>
+    <string name="unsubscribe_title">Unsubscribe from %1$s?</string>
+    <string name="unsubscribe_sum">Its videos leave your Subscriptions.</string>
+    <string name="subscribe_failed">Couldn\'t subscribe. Try again.</string>
+    <string name="unsubscribe_failed">Couldn\'t unsubscribe. Try again.</string>
+
+    <!-- Read out for the bar at the bottom of a thumbnail -->
+    <string name="percent_watched">%1$d%% watched</string>
+
+    <string name="seek_back_hint">−%1$d s</string>
+    <string name="seek_forward_hint">+%1$d s</string>
+    <string name="fast_hint">2× speed</string>
+    <string name="chapters">Chapters</string>
+    <string name="no_browser">No app can open this link.</string>
+    <string name="audio_language">Audio language</string>
+    <string name="audio_original">original</string>
+    <string name="audio_descriptive">audio description</string>
+    <string name="audio_auto_dubbed">auto-dubbed</string>
+    <string name="caption_auto">%1$s (auto)</string>
+    <string name="caption_translated">%1$s (translated)</string>
+
+    <string name="search_filters">Search filters</string>
+    <plurals name="search_filters_on">
+        <item quantity="one">Search filters, %d on</item>
+        <item quantity="other">Search filters, %d on</item>
+    </plurals>
+    <string name="filter_type">Type</string>
+    <string name="filter_date">Upload date</string>
+    <string name="filter_length">Length</string>
+    <string name="filter_features">Features</string>
+    <string name="filter_sort">Sort by</string>
+    <string name="filter_any">Any</string>
+    <string name="filter_all">All</string>
+    <string name="filter_today">Today</string>
+    <string name="filter_week">This week</string>
+    <string name="filter_month">This month</string>
+    <string name="filter_year">This year</string>
+    <string name="filter_short">Under 4 minutes</string>
+    <string name="filter_medium">4–20 minutes</string>
+    <string name="filter_long">Over 20 minutes</string>
+    <string name="filter_videos">Videos</string>
+    <string name="filter_channels">Channels</string>
+    <string name="filter_playlists">Playlists</string>
+    <string name="filter_live">Live</string>
+    <string name="filter_4k">4K</string>
+    <string name="filter_hdr">HDR</string>
+    <string name="sort_relevance">Relevance</string>
+    <string name="sort_views">View count</string>
+    <string name="filter_reset">Reset</string>
+    <string name="filter_apply">Show results</string>
+    <string name="pref_pip">Picture-in-picture</string>
+    <string name="pref_pip_sum">Keep watching in a small window when you leave the app</string>
+    <string name="pause">Pause</string>
+    <string name="play">Play</string>
+    <string name="live_chat">Live chat</string>
+    <string name="live_chat_close">Close live chat</string>
+    <string name="live_chat_ended">The chat has ended.</string>
 </resources>

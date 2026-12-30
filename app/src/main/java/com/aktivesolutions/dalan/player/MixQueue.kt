@@ -26,7 +26,7 @@ class MixQueue {
     }
 
     companion object {
-        private val VIDEO_MIX = Regex("^RD(?:MM)?([A-Za-z0-9_-]{11})$")
+        private val VIDEO_MIX = Regex("^RD(?:MM|AMVM)?([A-Za-z0-9_-]{11})$")
 
         /** The video a mix starts from, when its id names one (RD + video id), else null. */
         fun seedVideoId(playlistId: String?): String? = playlistId?.let { VIDEO_MIX.find(it)?.groupValues?.get(1) }

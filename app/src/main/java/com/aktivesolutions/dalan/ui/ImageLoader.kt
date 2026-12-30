@@ -70,6 +70,14 @@ object ImageLoader {
         submit(view, req)
     }
 
+    /** Loads a picture as it is, for a caller that keeps it itself. Null if that fails. */
+    fun sheet(url: String, onDone: (Bitmap?) -> Unit) {
+        executor.execute {
+            val b = try { fetch(Request3(url, 0, 0)) } catch (_: Throwable) { null }
+            main.post { onDone(b) }
+        }
+    }
+
     /** Cancels any pending work for [view] (call when a ViewHolder is recycled). */
     fun cancel(view: ImageView) {
         view.setTag(TAG_URL, null)

@@ -15,15 +15,18 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.AiSlop
+import com.aktivesolutions.dalan.data.LinkLookup
 import com.aktivesolutions.dalan.data.ChannelTab
 import com.aktivesolutions.dalan.data.ContentLanguage
 import com.aktivesolutions.dalan.data.FilterRule
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
+import com.aktivesolutions.dalan.data.ResumeStore
 import com.aktivesolutions.dalan.data.Scope
 import com.aktivesolutions.dalan.data.Settings
 import com.aktivesolutions.dalan.data.SubscribedChannel
+import com.aktivesolutions.dalan.data.Subscriptions
 import com.aktivesolutions.dalan.player.DalanTrackSelector
 import com.aktivesolutions.dalan.player.PlaybackController
 import com.aktivesolutions.dalan.player.PlaybackService
@@ -32,6 +35,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.tabs.TabLayout
+import com.aktivesolutions.dalan.util.YouTubeLink
 import com.liskovsoft.googlecommon.common.locale.LocaleManager
 import com.liskovsoft.mediaserviceinterfaces.data.CommentGroup
 import com.liskovsoft.mediaserviceinterfaces.data.CommentItem
@@ -40,6 +44,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
+import com.liskovsoft.mediaserviceinterfaces.data.SearchOptions
 import com.liskovsoft.mediaserviceinterfaces.data.SectionList
 import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo
 import io.reactivex.subjects.PublishSubject
@@ -110,6 +115,9 @@ class ScreensTest {
         RxJavaPlugins.reset()
         Filters.rules.forEach { Filters.delete(it.id) }
         PlayQueue.clear()
+        LinkLookup.forTest = null
+        Subscriptions.clear()
+        ResumeStore.forget()
         Repo.signedInForTest = null
         Repo.contentForTest = null
         Repo.itemsForTest = null
@@ -1016,6 +1024,639 @@ class ScreensTest {
         assertTrue("the video's details name it", c.window.decorView.texts().containsAll(listOf("The Tin Orchards", titles[1])))
         Repo.itemsForTest = fake<MediaItemService>(mapOf("getMetadataObserve" to Observable.error<MediaItemMetadata>(java.io.IOException("HTTP 500"))))
         assertTrue(start<ChannelActivity>(i).window.decorView.texts().containsAll(listOf("Tin Orch.", "HTTP 500", "Retry")))
+    }
+
+    @Test fun linksOpenTheirPage() {
+        size(phone, false)
+        fun open(i: Intent): Intent? {
+            val a = build(LinkActivity::class.java, i).create().get()
+            assertTrue("has no window to show", a.isFinishing)
+            return shadowOf(a).nextStartedActivity
+        }
+        fun view(url: String) = open(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        fun send(text: String) = open(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text))
+        val id = "UCBJycsmduvYEL83R_U4JriQ"
+        for (i in listOf(view("https://www.youtube.com/channel/$id"), send("See https://www.youtube.com/channel/$id"))) {
+            assertEquals(ChannelActivity::class.java.name, i!!.component!!.className)
+            assertEquals(id, i.getStringExtra(ChannelActivity.EXTRA_CHANNEL_ID))
+        }
+        val v = send("Watch https://youtu.be/abcdefghijk?t=42 now")!!
+        assertEquals(PlayerActivity::class.java.name, v.component!!.className)
+        assertEquals("abcdefghijk", v.getStringExtra(PlayerActivity.EXTRA_VIDEO_ID)); assertEquals(42, v.getIntExtra(PlayerActivity.EXTRA_START_SECONDS, 0))
+        assertEquals("a mix has no page", "abcdefghijk", view("https://www.youtube.com/playlist?list=RDabcdefghijk")!!.getStringExtra(PlayerActivity.EXTRA_VIDEO_ID))
+        val p = view("https://www.youtube.com/playlist?list=PL718D16542AE44430")!!
+        assertTrue(p.getBooleanExtra(ChannelActivity.EXTRA_PLAYLIST, false))
+        assertEquals("https://www.youtube.com/playlist?list=PL718D16542AE44430", p.getStringExtra(ChannelActivity.EXTRA_SHARE_LINK))
+        assertEquals("PL718D16542AE44430", p.getStringExtra(ChannelActivity.EXTRA_PLAYLIST_ID))
+        for (path in listOf("@mkbhd", "c/veritasium", "user/x")) for (i in listOf(view("https://www.youtube.com/$path"), send("See https://www.youtube.com/$path!")))
+            assertEquals("https://www.youtube.com/$path", i!!.getStringExtra(ChannelActivity.EXTRA_LINK))
+        val styled = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, android.text.SpannableString("https://youtu.be/abcdefghijk") as CharSequence)
+        assertEquals("abcdefghijk", open(styled)!!.getStringExtra(PlayerActivity.EXTRA_VIDEO_ID))
+        assertNull(send("nothing here")); assertEquals("Dalan can't open this link.", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    }
+
+    /** The system offers Dalan for the links it shares. */
+    @Test fun theManifestTakesSharedLinks() {
+        val app = RuntimeEnvironment.getApplication()
+        fun target(url: String) = app.packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE), 0).map { it.activityInfo.name.substringAfterLast('.') }
+        for (u in listOf("channel/UCBJycsmduvYEL83R_U4JriQ", "@mkbhd", "c/veritasium", "user/x", "playlist?list=PL1")) assertEquals(u, listOf("LinkActivity"), target("https://www.youtube.com/$u"))
+        assertEquals("not ours", emptyList<String>(), target("https://www.youtube.com/playlists"))
+        for (u in listOf("https://youtu.be/abcdefghijk", "https://www.youtube.com/watch?v=abcdefghijk")) assertEquals(u, listOf("PlayerActivity"), target(u))
+    }
+
+    @Test fun aHandleOpensItsChannel() {
+        size(phone, false)
+        val id = "UCSJ4gkVC6NrvII8umztf0Ow"
+        val link = Intent().putExtra(ChannelActivity.EXTRA_LINK, "https://www.youtube.com/@tinorchards").putExtra(ChannelActivity.EXTRA_NAME, "@tinorchards").putExtra(ChannelActivity.EXTRA_FROM_LINK, true)
+        answer("getChannelTabsObserve" to Observable.just(listOf(tab(ChannelTab.VIDEOS, listOf(video(1))).second)))
+        fun details(channel: String) { Repo.itemsForTest = fake<MediaItemService>(mapOf("getMetadataObserve" to Observable.just(fake<MediaItemMetadata>(mapOf("getAuthor" to "The Tin Orchards", "getChannelId" to channel))))) }
+        LinkLookup.forTest = { assertEquals("https://www.youtube.com/@tinorchards", it); id }
+        details(id)
+        assertTrue(start<ChannelActivity>(link).window.decorView.texts().containsAll(listOf("The Tin Orchards", titles[1])))
+        details("UCother")
+        assertTrue("the video belongs to another channel", "@tinorchards" in start<ChannelActivity>(link).window.decorView.texts())
+        // A channel without tabs: its uploads are one list.
+        details(id)
+        answer("getChannelTabsObserve" to Observable.just(emptyList<MediaGroup>()), "getChannelObserve" to Observable.just(listOf(group(null, listOf(video(1))))))
+        assertTrue(start<ChannelActivity>(link).window.decorView.texts().containsAll(listOf("The Tin Orchards", titles[1])))
+        LinkLookup.forTest = { throw NoSuchElementException(it) }
+        assertTrue("This channel doesn't exist." in start<ChannelActivity>(link).window.decorView.texts())
+    }
+
+    @Test fun aPlaylistLinkFindsItsTitle() {
+        size(phone, false)
+        answer("getGroupObserve" to Observable.just(group(null, listOf(video(1)))))
+        LinkLookup.forTest = { if (it == "https://www.youtube.com/playlist?list=PL718D16542AE44430") "Quiet hours" else throw java.io.IOException(it) }
+        fun open(id: String): List<String> {
+            val a = start<SettingsActivity>()
+            Nav.openLink(a, YouTubeLink.Playlist(id))
+            Repo.pendingItem = null // as after the process was killed
+            return start<ChannelActivity>(shadowOf(a).nextStartedActivity).window.decorView.texts()
+        }
+        assertTrue(open("PL718D16542AE44430").containsAll(listOf("Quiet hours", titles[1], "Play all")))
+        assertTrue("the videos show without a title too", titles[1] in open("PLnotitle0000000"))
+    }
+
+    @Test fun historySwitchNeedsAnAccount() {
+        size(phone, false)
+        for (signedIn in listOf(false, true)) {
+            Repo.signedInForTest = signedIn
+            val a = start<SettingsActivity>()
+            assertEquals(signedIn, rowOf(a, R.string.pref_history).isEnabled)
+        }
+        val a = start<SettingsActivity>()
+        assertTrue(Settings.get(a).saveHistory)
+        rowOf(a, R.string.pref_history).performClick(); assertFalse(Settings.get(a).saveHistory)
+        rowOf(a, R.string.pref_history).performClick(); assertTrue(Settings.get(a).saveHistory)
+    }
+
+    private fun items(sent: ArrayList<String>, subscribed: Boolean, fail: () -> Boolean): MediaItemService = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(MediaItemService::class.java)) { _, m, args ->
+        when (m.name) {
+            "subscribe", "unsubscribe" -> { sent.add("${m.name} ${args[0]}"); if (fail()) throw IllegalStateException("HTTP 403"); null }
+            "getMetadataObserve" -> Observable.just(owned(subscribed))
+            else -> if (m.returnType == Observable::class.java) Observable.never<Any>() else null
+        }
+    } as MediaItemService
+
+    private fun owned(subscribed: Boolean): MediaItemMetadata = fake(mapOf("getTitle" to "Harbor Lights", "getAuthor" to "The Tin Orchards", "getChannelId" to "UCtin", "isSubscribed" to subscribed))
+
+    @Test fun subscribeInThePlayer() {
+        Repo.signedInForTest = true
+        for ((name, q) in mapOf("phone" to phone, "tablet" to tabletPort)) for (dark in listOf(false, true)) {
+            size(q, dark); Subscriptions.clear()
+            val sent = ArrayList<String>(); var fail = false
+            RxJavaPlugins.setIoSchedulerHandler { Schedulers.trampoline() }
+            Repo.itemsForTest = items(sent, false) { fail }
+            val p = build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(android.os.Bundle().apply { putBoolean("fullscreen", false) }).start().resume().visible().get(); idle()
+            val root = p.window.decorView
+            assertFalse("not known yet", "Subscribe" in root.texts())
+            play(p, 0)
+            shot("subscribe-$name-$dark", p)
+            root.click("Subscribe")
+            assertEquals(listOf("subscribe UCtin"), sent); assertTrue("Subscribed" in root.texts())
+            shot("subscribed-$name-$dark", p)
+            p.onMetadata(owned(false)); idle()
+            assertTrue("the player opened again, with what YouTube said before", "Subscribed" in root.texts())
+            root.click("Subscribed")
+            assertEquals("asks first", 1, sent.size)
+            assertTrue("Unsubscribe from The Tin Orchards?" in dialogRoot().texts()); shot("unsubscribe-$name-$dark", dialogRoot())
+            dialogRoot().click("Cancel"); assertTrue("Subscribed" in root.texts())
+            fail = true
+            root.click("Subscribed"); dialogRoot().click("Unsubscribe")
+            assertEquals("unsubscribe UCtin", sent.last())
+            assertTrue("put back", "Subscribed" in root.texts()); assertEquals("Couldn't unsubscribe. Try again.", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            fail = false
+            root.click("Subscribed"); dialogRoot().click("Unsubscribe"); assertTrue("Subscribe" in root.texts())
+        }
+        Repo.signedInForTest = false
+        val p = build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(android.os.Bundle().apply { putBoolean("fullscreen", false) }).start().resume().visible().get(); idle()
+        p.onMetadata(owned(true)); idle()
+        assertTrue("signed out", p.window.decorView.texts().none { it.startsWith("Subscribe") })
+    }
+
+    @Test fun aLinkedChannelIsNamedInTheQuestion() {
+        size(phone, false); Repo.signedInForTest = true
+        answer("getChannelTabsObserve" to Observable.just(listOf(tab(ChannelTab.VIDEOS, (0..9).map { video(it) }).second)))
+        Repo.itemsForTest = items(ArrayList(), true) { false }
+        val a = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, "UCtin").putExtra(ChannelActivity.EXTRA_FROM_LINK, true))
+        a.window.decorView.click("Subscribed")
+        assertTrue("Unsubscribe from The Tin Orchards?" in dialogRoot().texts())
+    }
+
+    @Test fun subscribeOnTheChannelPage() {
+        for ((name, q) in mapOf("phone" to phone, "tablet" to tablet)) {
+            size(q, name == "phone"); Subscriptions.clear(); Repo.signedInForTest = true
+            val sent = ArrayList<String>()
+            answer("getChannelTabsObserve" to Observable.just(listOf(tab(ChannelTab.VIDEOS, (0..9).map { video(it) }).second)))
+            Repo.itemsForTest = items(sent, true) { false }
+            fun open(id: String) = start<ChannelActivity>(Intent().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, id).putExtra(ChannelActivity.EXTRA_NAME, "The Tin Orchards"))
+            val a = open("UCtin")
+            assertTrue("one of its videos tells", "Subscribed" in a.window.decorView.texts())
+            shot("channel-subscribed-$name", a)
+            assertTrue("the video is another channel's", open("UCother").window.decorView.texts().none { it.startsWith("Subscribe") })
+            a.window.decorView.click("Subscribed"); dialogRoot().click("Unsubscribe")
+            assertEquals(listOf("unsubscribe UCtin"), sent)
+            shot("channel-subscribe-$name", a)
+            assertTrue("the next page knows", "Subscribe" in open("UCtin").window.decorView.texts())
+            Repo.signedInForTest = false
+            assertTrue("signed out", open("UCtin").window.decorView.texts().none { it.startsWith("Subscribe") })
+        }
+    }
+
+    @Test fun progressOnThumbnails() {
+        for (q in listOf(phone, tablet)) {
+            size(q, q == phone); ResumeStore.forget()
+            RuntimeEnvironment.getApplication().getSharedPreferences("resume", 0).edit().clear().commit()
+            val a = start<MainActivity>()
+            val store = ResumeStore.get(a)
+            fun item(id: String, percent: Int, type: Int = MediaItem.TYPE_VIDEO, live: Boolean = false): MediaItem = fake(mapOf("getType" to type, "getVideoId" to id, "getTitle" to id, "getPercentWatched" to percent, "isLive" to live, "getDurationMs" to 600_000L))
+            store.save("here", 150_000, 600_000)
+            val f = a.find<FeedView>()!!
+            f.showGroups(listOf(group(null, listOf(item("there", 40), item("here", 0), item("none", -1), item("live", 40, live = true), item("list", 40, MediaItem.TYPE_PLAYLIST), item("done", 100)))), false); idle()
+            shot("progress-${a.widthClass}", a)
+            fun bars(): Map<String, Float> {
+                val out = HashMap<String, Float>()
+                fun walk(v: View) { if (v.findViewById<View>(R.id.thumb) != null && v.id != R.id.thumb && v is ViewGroup && v.findViewById<View>(R.id.title)?.parent?.parent === v) out[v.findViewById<android.widget.TextView>(R.id.title).text.toString()] = v.findViewById<ThumbView>(R.id.thumb).watched else if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
+                walk(f); return out
+            }
+            assertEquals(mapOf("there" to 0.4f, "here" to 0.25f, "none" to 0f, "live" to 0f, "list" to 0f, "done" to 1f), bars())
+            store.save("there", 540_000, 600_000) // played here after the list was loaded
+            f.dispatchWindowVisibilityChanged(View.GONE); f.dispatchWindowVisibilityChanged(View.VISIBLE); idle()
+            assertEquals(0.9f, bars()["there"]!!, 0f)
+            f.showGroups(listOf(group(null, listOf(item("none", -1), item("none2", 0)))), false); idle()
+            assertTrue("a reused card", bars().values.all { it == 0f })
+
+            f.showGroups(listOf(group("Row", listOf(item("here", 0), item("row", 40))), group("Other", listOf(item("none", -1)))), true); idle()
+            assertEquals(mapOf("here" to 0.25f, "row" to 0.4f, "none" to 0f), bars())
+            val card = a.withText("here")
+            store.save("here", 300_000, 600_000)
+            f.dispatchWindowVisibilityChanged(View.GONE); f.dispatchWindowVisibilityChanged(View.VISIBLE); idle()
+            assertEquals(0.5f, bars()["here"]!!, 0f)
+            assertTrue("the same card", card === a.withText("here"))
+            f.holdsPlaylists = true
+            f.showGroups(listOf(group(null, listOf(item("here", 40)))), false); idle()
+            assertEquals("a podcast that YouTube describes as its first video", 0f, bars()["here"]!!, 0f)
+        }
+    }
+
+    // ------------------------------------------------------------------ player
+
+    private fun player(q: String, fullscreen: Boolean = false, dark: Boolean = false): PlayerActivity {
+        size(q, dark)
+        return build(PlayerActivity::class.java, Intent().putExtra(PlayerActivity.EXTRA_VIDEO_ID, "abcdefghijk")).create(android.os.Bundle().apply { putBoolean("fullscreen", fullscreen) }).start().resume().visible().get().also { idle() }
+    }
+
+    /** Plays silence of a known length: enough for everything that has to do with time. */
+    private fun PlaybackController.silence(ms: Long, at: Long = 0) {
+        player.playWhenReady = false
+        // There is no sound card here.
+        selector.setParameters(selector.buildUponParameters().apply { for (i in 0 until player.rendererCount) setRendererDisabled(i, true) })
+        player.prepare(com.google.android.exoplayer2.source.SilenceMediaSource(ms * 1000), true, true)
+        val end = System.currentTimeMillis() + 5_000
+        while (player.duration <= 0 && System.currentTimeMillis() < end) { idle(); Thread.sleep(5) }
+        player.seekTo(at); pass(500)
+    }
+
+    private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> PlayerActivity.part(name: String): T = PlayerActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this) as T
+
+    /** The player reports from a thread of its own. */
+    private fun until(what: () -> Boolean) { val end = System.currentTimeMillis() + 5_000; while (!what() && System.currentTimeMillis() < end) { idle(); Thread.sleep(5) } }
+
+    private var downAt = 0L
+    private fun View.touch(action: Int, x: Float, y: Float) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (action == android.view.MotionEvent.ACTION_DOWN) downAt = now
+        android.view.MotionEvent.obtain(downAt, now, action, x, y, 0).let { dispatchTouchEvent(it); it.recycle() }
+    }
+    private fun View.tap(x: Float, y: Float) { touch(android.view.MotionEvent.ACTION_DOWN, x, y); pass(30); touch(android.view.MotionEvent.ACTION_UP, x, y); pass(60) }
+
+    @Test fun tapsOnTheVideo() {
+        for (q in listOf(phone, tablet)) {
+            val p = player(q, fullscreen = q == tablet)
+            val c = play(p, 0); c.silence(100_000, 50_000)
+            val frame = p.part<View>("playerFrame"); val controls = p.part<View>("controls"); val hint = p.part<android.widget.TextView>("seekHint")
+            val y = 20f + frame.height / 4; val left = frame.width * 0.1f; val middle = frame.width * 0.5f; val right = frame.width * 0.9f
+            fun shown() = controls.visibility == View.VISIBLE
+            assertTrue(shown())
+            frame.tap(middle, y); assertFalse("in the middle at once", shown())
+            pass(500); assertFalse("and once", shown())
+            frame.tap(left, y); assertFalse("at a side it waits for a second tap", shown())
+            pass(500); assertTrue(shown())
+            assertEquals(50_000L, c.player.currentPosition)
+
+            frame.tap(right, y); frame.tap(right, y); assertEquals(60_000L, c.player.currentPosition)
+            assertEquals("+10 s", hint.text.toString()); assertEquals(View.VISIBLE, hint.visibility)
+            pass(300); frame.tap(right, y); assertEquals(70_000L, c.player.currentPosition)
+            pass(300); frame.tap(right, y); assertEquals("taps add up", 80_000L, c.player.currentPosition)
+            assertEquals("+30 s", hint.text.toString())
+            shot("taps-${p.widthClass}", p)
+            pass(1000); assertEquals(View.GONE, hint.visibility); assertTrue("the controls stay as they were", shown())
+            frame.tap(right, y); pass(600); assertEquals("a tap later on is a tap", 80_000L, c.player.currentPosition); assertFalse(shown())
+
+            repeat(4) { frame.tap(right, y) }; assertEquals("not past the end", 100_000L, c.player.currentPosition)
+            pass(1000)
+            c.silence(100_000, 5_000)
+            frame.tap(left, y); frame.tap(left, y); assertEquals("nor before the start", 0L, c.player.currentPosition)
+            pass(1000)
+        }
+    }
+
+    @Test fun holdForDoubleSpeed() {
+        val p = player(tablet, fullscreen = true)
+        val c = play(p, 0); c.silence(1_000_000)
+        val frame = p.part<View>("playerFrame"); val hint = p.part<View>("fastHint")
+        fun hold(then: () -> Unit) { frame.touch(android.view.MotionEvent.ACTION_DOWN, 500f, 300f); pass(800); then(); frame.touch(android.view.MotionEvent.ACTION_UP, 500f, 300f); idle() }
+        hold { assertEquals("paused: nothing to speed up", 1f, c.player.playbackParameters.speed, 0f); assertEquals(View.GONE, hint.visibility) }
+        c.setSpeed(1.25f); c.player.playWhenReady = true; idle()
+        until { c.player.playbackParameters.speed == 1.25f && c.player.playbackState == com.google.android.exoplayer2.Player.STATE_READY }
+        hold { until { c.player.playbackParameters.speed == 2f }; assertEquals(2f, c.player.playbackParameters.speed, 0f); assertEquals(View.VISIBLE, hint.visibility); shot("hold", p) }
+        until { c.player.playbackParameters.speed == 1.25f }
+        assertEquals("back to what it was", 1.25f, c.player.playbackParameters.speed, 0f); assertEquals(View.GONE, hint.visibility)
+        frame.touch(android.view.MotionEvent.ACTION_DOWN, 500f, 300f); pass(800); until { c.player.playbackParameters.speed == 2f }; assertEquals(2f, c.player.playbackParameters.speed, 0f)
+        running.last().pause(); until { c.player.playbackParameters.speed == 1.25f }; assertEquals("left while holding", 1.25f, c.player.playbackParameters.speed, 0f)
+    }
+
+    private fun chapter(ms: Long, title: String): com.liskovsoft.mediaserviceinterfaces.data.ChapterItem = fake(mapOf("getStartTimeMs" to ms, "getTitle" to title))
+    private fun described(text: String, vararg chapters: Pair<Long, String>): MediaItemMetadata =
+        fake(mapOf("getTitle" to "Harbor Lights", "getAuthor" to "The Tin Orchards", "getChannelId" to "UCtin", "getDescription" to text, "getChapters" to chapters.map { chapter(it.first, it.second) }.ifEmpty { null }))
+
+    @Test fun chapters() {
+        for ((name, q) in mapOf("phone" to phone, "tablet" to tablet)) {
+            val p = player(q, dark = name == "phone")
+            val c = play(p, 0); c.silence(1_000_000, 70_000)
+            val root = p.window.decorView; val seek = p.part<SeekSlider>("seek")
+            assertFalse("Chapters" in root.texts()); assertEquals(emptyList<Long>(), seek.marks)
+            p.onMetadata(described("x", 0L to "Red light", 60_000L to "Honeycomb", 460_000L to "Tug of war")); pass(600)
+            assertEquals(listOf(0L, 60_000L, 460_000L), seek.marks)
+            assertTrue("Honeycomb" in root.texts())
+            shot("chapters-$name", p)
+            root.click("Chapters"); shot("chapter-list-$name", dialogRoot())
+            assertTrue(dialogRoot().texts().containsAll(listOf("0:00  Red light", "1:00  Honeycomb", "7:40  Tug of war")))
+            dialogRoot().click("7:40  Tug of war"); assertEquals(460_000L, c.player.currentPosition)
+            pass(600); assertTrue("Tug of war" in root.texts())
+            assertEquals("Red light", seek.labelFor(59_999))
+            root.click("Chapters")
+            c.open("bbbbbbbbbbb"); idle(); c.silence(1_000_000, 5_000)
+            dialogRoot().click("1:00  Honeycomb"); assertEquals("a time of the last video", 5_000L, c.player.currentPosition)
+            assertFalse("the next video", "Chapters" in root.texts()); assertEquals(emptyList<Long>(), seek.marks)
+        }
+        val p = player(tablet, fullscreen = true)
+        val c = play(p, 0); c.silence(1_000_000, 70_000)
+        val button = p.part<View>("chapterBtn")
+        assertEquals(View.GONE, button.visibility)
+        p.onMetadata(described("x", 0L to "Red light", 60_000L to "Honeycomb")); pass(600)
+        assertEquals(View.VISIBLE, button.visibility); shot("chapters-full", p)
+        p.window.decorView.click("Honeycomb"); dialogRoot().click("0:00  Red light"); assertEquals(0L, c.player.currentPosition)
+    }
+
+    /** Taps the first [part] of a text. */
+    private fun android.widget.TextView.tapOn(part: String) {
+        val at = text.toString().indexOf(part) + 1
+        val line = layout.getLineForOffset(at)
+        val r = android.graphics.Rect(0, 0, width, height)
+        val top = rootView as ViewGroup
+        top.offsetDescendantRectToMyCoords(this, r)
+        top.tap(r.left + totalPaddingLeft + layout.getPrimaryHorizontal(at) + 2, r.top + totalPaddingTop + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f); idle()
+    }
+
+    @Test fun linksInTexts() {
+        val p = player(phone)
+        val c = play(p, 0); c.silence(200_000)
+        val text = "Solo at 1:23, end at 9:59\nhttps://youtu.be/bbbbbbbbbbb?t=5 and https://www.youtube.com/@tin\nhttps://example.com/a.\n\n\nThe end"
+        p.onMetadata(described(text)); pass(600)
+        p.window.decorView.click("Show more")
+        val desc = p.withText("Solo at") as android.widget.TextView
+        shot("links", p)
+        desc.tapOn("1:23"); assertEquals(83_000L, c.player.currentPosition)
+        desc.tapOn("9:59"); assertEquals("past the end: no link", 83_000L, c.player.currentPosition)
+        desc.tapOn("https://youtu"); shadowOf(p).nextStartedActivity.let { assertEquals("bbbbbbbbbbb", it.getStringExtra(PlayerActivity.EXTRA_VIDEO_ID)); assertEquals(5, it.getIntExtra(PlayerActivity.EXTRA_START_SECONDS, 0)) }
+        desc.tapOn("https://www"); assertEquals(ChannelActivity::class.java.name, shadowOf(p).nextStartedActivity.component!!.className)
+        desc.tapOn("https://example"); shadowOf(p).nextStartedActivity.let { assertEquals(Intent.ACTION_VIEW, it.action); assertEquals("https://example.com/a", it.dataString) }
+
+        val long = fake<CommentItem>(mapOf("getMessage" to "Best part 0:42\n" + "more words\n".repeat(20), "getAuthorName" to "@a", "isEmpty" to true))
+        answer(); Repo.itemsForTest = null
+        val links = PlayerActivity::class.java.getDeclaredMethod("withLinks", String::class.java).apply { isAccessible = true }
+        p.showComments(CommentsAdapter(p, "k", { Observable.just(page(null, long)) }, { links.invoke(p, it) as CharSequence }) {}); idle()
+        val comment = p.withText("Best part") as android.widget.TextView
+        val lines = comment.maxLines
+        comment.tapOn("0:42"); assertEquals(42_000L, c.player.currentPosition); assertEquals("only follows the link", lines, comment.maxLines)
+        comment.tapOn("Best"); assertEquals("a tap beside it opens the comment", Int.MAX_VALUE, comment.maxLines); assertEquals(42_000L, c.player.currentPosition)
+    }
+
+    @Test fun verticalVideosFillThePortraitScreen() {
+        for (q in listOf(phone, tabletPort)) {
+            val p = player(q); val c = running.last()
+            play(p, 0)
+            val info = p.part<View>("infoList"); val frame = p.part<View>("playerFrame"); val button = p.part<View>("fullscreenBtn")
+            p.onVideoSize(1080, 1920); idle(); assertEquals("not by itself", View.VISIBLE, info.visibility)
+            button.performClick(); idle()
+            assertEquals(View.GONE, info.visibility); assertEquals(p.window.decorView.height, frame.height)
+            assertEquals("the screen isn't turned", android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, p.requestedOrientation)
+            shot("vertical-${p.widthClass}", p)
+            button.performClick(); idle(); assertEquals(View.VISIBLE, info.visibility)
+            button.performClick(); idle()
+            @Suppress("DEPRECATION") p.onBackPressed(); idle(); assertFalse("Back leaves fullscreen first", p.isFinishing); assertEquals(View.VISIBLE, info.visibility)
+            button.performClick(); idle()
+
+            fun turn(w: Int, h: Int) { val cfg = android.content.res.Configuration(p.resources.configuration); cfg.screenWidthDp = w; cfg.screenHeightDp = h
+                cfg.orientation = if (w > h) android.content.res.Configuration.ORIENTATION_LANDSCAPE else android.content.res.Configuration.ORIENTATION_PORTRAIT; c.configurationChange(cfg); idle() }
+            val w = p.resources.configuration.screenWidthDp; val h = p.resources.configuration.screenHeightDp
+            turn(h, w); turn(w, h); assertEquals("still fullscreen after turning it and back", View.GONE, info.visibility)
+            p.onVideoSize(1920, 1080); idle(); assertEquals("the next video is a wide one", View.VISIBLE, info.visibility)
+            button.performClick(); idle(); assertEquals("a wide one turns the screen", android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, p.requestedOrientation)
+        }
+    }
+
+    @Test fun audioLanguages() {
+        for ((name, full) in mapOf("phone" to false, "tablet" to true)) {
+            val p = player(if (full) tablet else phone, fullscreen = full)
+            val c = play(p, 0)
+            val root = p.window.decorView
+            fun has() = ArrayList<View>().also { root.findViewsWithText(it, "Audio language", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.any { it.isShown }
+            assertFalse("one language", has())
+            fun set(field: String, v: Any?) = DalanTrackSelector::class.java.getDeclaredField(field).apply { isAccessible = true }.set(c.selector, v)
+            set("audioLanguages", listOf("en\u2010US (original)", "de (dubbed)", "fr (dubbed-auto)", "en (descriptive)")); set("selectedAudio", "en\u2010US (original)")
+            p.onTracksChanged(); idle()
+            assertTrue(has()); shot("audio-$name", p)
+            root.click("Audio language"); shot("audio-list-$name", dialogRoot())
+            assertTrue(dialogRoot().texts().toString(), dialogRoot().texts().containsAll(listOf("English (United States) (original)", "German", "French (auto-dubbed)", "English (audio description)")))
+            dialogRoot().click("German"); assertEquals("de (dubbed)", c.selector.chosenAudio)
+            c.setQuality(480); assertEquals("de (dubbed)", c.selector.chosenAudio)
+            c.retry(); assertEquals("kept when the video is loaded again", "de (dubbed)", c.selector.chosenAudio)
+            c.open("bbbbbbbbbbb"); idle(); assertNull(c.selector.chosenAudio); assertFalse("the next video", has())
+        }
+    }
+
+    @Test fun theRightCaptionIsTicked() {
+        val p = player(tablet)
+        val c = play(p, 0)
+        fun sub(name: String, lang: String, url: String, type: String?): com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle = fake(mapOf("getName" to name, "getLanguageCode" to lang, "getVssId" to "a.en", "getBaseUrl" to url, "getType" to type))
+        fun tracks() = listOf(sub("English*", "en", "https://x/t?v=1", "asr"), sub("German*", "de", "https://x/t?v=1&tlang=de", "asr"), sub("French*", "fr", "https://x/t?v=1&tlang=fr", "asr"))
+        fun load() = PlaybackController::class.java.getDeclaredField("formatInfo").apply { isAccessible = true }.set(c, fake<MediaItemFormatInfo>(mapOf("getSubtitles" to tracks())))
+        fun ticked(): String { p.window.decorView.click("Captions"); fun all(v: View): List<android.widget.RadioButton> = if (v is android.widget.RadioButton) listOf(v) else if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
+            return all(dialogRoot()).single { it.isChecked }.text.toString() }
+        load()
+        assertEquals("Off", ticked()); assertTrue(dialogRoot().texts().containsAll(listOf("English (auto)", "German (translated)", "French (translated)")))
+        dialogRoot().click("French (translated)"); assertEquals("French (translated)", ticked())
+        dialogRoot().click("English (auto)"); assertEquals("English (auto)", ticked())
+        dialogRoot().click("German (translated)"); load(); assertEquals("after a reload", "German (translated)", ticked())
+    }
+
+    private fun View.all(): List<View> = listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
+
+    @Test fun searchFilters() {
+        for ((name, q) in mapOf("phone" to phone, "tablet" to tablet)) {
+            size(q, name == "tablet")
+            val asked = ArrayList<List<Any?>>()
+            Repo.contentForTest = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ContentService::class.java)) { _, m, a -> if (m.name == "getSearchObserve") { asked.add(a.toList()); Observable.never<Any>() } else if (m.returnType == Observable::class.java) Observable.never<Any>() else null } as ContentService
+            RxJavaPlugins.setIoSchedulerHandler { Schedulers.trampoline() }
+            val intent = Intent().putExtra(SearchActivity.EXTRA_QUERY, "quiet piano")
+            val c = build(SearchActivity::class.java, intent).setup(); idle()
+            val root = c.get().window.decorView
+            fun chips() = dialogRoot().all().filterIsInstance<com.google.android.material.chip.Chip>().associateBy { it.text.toString() + if ((it.parent as ViewGroup).indexOfChild(it) == 0 && it.text == "Any") (it.parent as View).hashCode() else "" }
+            root.click("Search filters")
+            chips()["This week"]!!.performClick(); chips()["Over 20 minutes"]!!.performClick(); chips()["4K"]!!.performClick(); chips()["HDR"]!!.performClick(); chips()["View count"]!!.performClick(); idle()
+            shot("search-filters-$name", dialogRoot())
+            dialogRoot().click("Show results")
+            val all = (SearchOptions.UPLOAD_DATE_THIS_WEEK or SearchOptions.DURATION_OVER_20 or SearchOptions.FEATURE_4K or SearchOptions.FEATURE_HDR or SearchOptions.SORT_BY_VIEW_COUNT)
+            assertEquals(listOf(listOf("quiet piano"), listOf("quiet piano", all)), asked)
+            shot("search-filtered-$name", c.get())
+
+            val state = android.os.Bundle(); c.saveInstanceState(state)
+            val again = build(SearchActivity::class.java, intent).create(state).start().resume().visible().get(); idle()
+            assertEquals("after a rotation or restart", listOf("quiet piano", all), asked.last())
+            val view = again.window.decorView
+            view.click("Search filters, 5 on"); assertTrue(chips()["This week"]!!.isChecked)
+            chips()["Playlists"]!!.performClick(); idle(); assertFalse("playlists have no date", chips()["This week"]!!.isEnabled)
+            shot("search-filters-playlists-$name", dialogRoot())
+            dialogRoot().click("Show results"); assertEquals((SearchOptions.TYPE_PLAYLIST or SearchOptions.SORT_BY_VIEW_COUNT), asked.last()[1])
+            val n = asked.size
+            view.click("Search filters, 2 on"); dialogRoot().click("Show results"); assertEquals("nothing changed", n, asked.size)
+            view.click("Search filters, 2 on"); dialogRoot().click("Reset"); assertEquals(listOf("quiet piano"), asked.last())
+            view.click("Search filters"); assertFalse(chips()["This week"]!!.isChecked)
+            val one = build(SearchActivity::class.java, Intent(intent).putExtra(SearchActivity.EXTRA_CHANNEL_ID, "UCtin")).setup().get(); idle()
+            assertTrue("not in one channel", one.window.decorView.all().none { it.contentDescription == "Search filters" })
+        }
+    }
+
+    private fun story(eachMs: Int = 2_000): com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard {
+        val size = fake<com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard.Size>(mapOf("getDurationEachMS" to eachMs, "getWidth" to 160, "getHeight" to 90, "getRowCount" to 5, "getColCount" to 5))
+        return object : com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard {
+            override fun getGroupDurationMS() = 50_000
+            override fun getGroupSize() = size
+            override fun getGroupUrl(n: Int) = "sheet$n"
+        }
+    }
+    private fun sheet() = Bitmap.createBitmap(800, 450, Bitmap.Config.RGB_565).also { val c = Canvas(it); for (i in 0 until 25) { c.save(); c.clipRect(i % 5 * 160, i / 5 * 90, i % 5 * 160 + 160, i / 5 * 90 + 90); c.drawColor(android.graphics.Color.HSVToColor(floatArrayOf(i * 14f, 0.6f, 0.8f))); c.restore() } }
+
+    @Test fun seekPreviewLoadsOneSheetAtATime() {
+        size(tablet, false)
+        val asked = ArrayList<String>(); val answers = ArrayList<(Bitmap?) -> Unit>()
+        val v = SeekPreview(start<MainActivity>()) { url, done -> asked.add(url); answers.add(done) }
+        v.show(1_000, "0:01", 90); assertFalse(v.isReady); assertEquals(View.GONE, v.visibility)
+        v.set(story(), 1_000_000); assertTrue(v.isReady)
+        v.show(10_000, "0:10", 90); v.show(60_000, "1:00", 90); v.show(260_000, "4:20", 90)
+        assertEquals(listOf("sheet0"), asked)
+        answers[0](sheet()); assertEquals("then the latest, not all in between", listOf("sheet0", "sheet5"), asked)
+        answers[1](sheet()); v.show(255_000, "", 90); v.show(20_000, "", 90); assertEquals("kept", 2, asked.size)
+        for (i in 1..4) { v.show(i * 50_000L, "", 90); answers.last()(sheet()) }
+        v.show(0, "", 90); assertEquals("only three are kept", "sheet0", asked.last()); answers.last()(null)
+        val n = asked.size; v.show(1_000, "", 90); assertEquals("not again and again when it fails", n, asked.size)
+        v.hide(); v.show(1_000, "", 90); assertEquals("but when dragged again", n + 1, asked.size); answers.last()(null)
+        v.show(100_000, "", 90); val late = answers.last(); val m = asked.size
+        v.set(story(), 50_000); late(sheet()); v.show(0, "", 90); assertEquals("a late answer for the last video", m + 1, asked.size)
+        v.hide(); assertEquals(View.GONE, v.visibility)
+        v.set(story(eachMs = 0), 50_000); assertFalse("no interval", v.isReady)
+    }
+
+    @Test fun seekPreviewInThePlayer() {
+        for ((name, q) in mapOf("phone" to phone, "tablet" to tablet)) {
+            val p = player(q, fullscreen = name == "tablet")
+            val c = play(p, 0); c.silence(1_000_000, 0)
+            p.onMetadata(described("x", 0L to "Red light", 460_000L to "Honeycomb")); idle()
+            val seek = p.part<SeekSlider>("seek"); val preview = p.part<SeekPreview>("preview"); val frame = p.part<View>("playerFrame")
+            assertEquals("the bubble, without frames", com.google.android.material.slider.LabelFormatter.LABEL_FLOATING, seek.labelBehavior)
+            fun load(f: MediaItemFormatInfo) { PlaybackController::class.java.getDeclaredField("formatInfo").apply { isAccessible = true }.set(c, f); p.onTracksChanged(); idle() }
+            load(fake(mapOf("getLengthSeconds" to "1000", "createStoryboard" to story())))
+            assertEquals(com.google.android.material.slider.LabelFormatter.LABEL_GONE, seek.labelBehavior)
+            @Suppress("UNCHECKED_CAST") (SeekPreview::class.java.getDeclaredField("sheets").apply { isAccessible = true }.get(preview) as android.util.LruCache<Int, Bitmap>).let { l -> l.put(9, sheet()); l.put(19, sheet()) }
+            fun at(x: Float, a: Int) = seek.touch(a, x, seek.height / 2f).also { idle() }
+            at(seek.width * 0.5f, android.view.MotionEvent.ACTION_DOWN); at(seek.width * 0.49f, android.view.MotionEvent.ACTION_MOVE); at(seek.width * 0.48f, android.view.MotionEvent.ACTION_MOVE)
+            assertEquals(View.VISIBLE, preview.visibility); assertTrue(preview.all().filterIsInstance<android.widget.TextView>().single().text.endsWith("Honeycomb"))
+            shot("preview-$name", p)
+            at(seek.width.toFloat(), android.view.MotionEvent.ACTION_MOVE)
+            assertTrue("inside the picture", preview.right <= frame.width && preview.top >= 0 && preview.left > frame.width / 2)
+            shot("preview-end-$name", p)
+            at(seek.width.toFloat(), android.view.MotionEvent.ACTION_UP); assertEquals(View.GONE, preview.visibility)
+            load(fake(mapOf("getLengthSeconds" to "1000", "isLive" to true, "createStoryboard" to story())))
+            assertEquals("live", com.google.android.material.slider.LabelFormatter.LABEL_FLOATING, seek.labelBehavior)
+        }
+    }
+
+    private fun message(i: Int, text: String? = "message $i"): com.liskovsoft.mediaserviceinterfaces.data.ChatItem = fake(mapOf("getId" to "m$i", "getMessage" to text, "getAuthorName" to "@listener$i"))
+
+    @Test fun liveChat() {
+        for ((name, q) in mapOf("phone" to phone, "tablet" to tablet)) {
+            val p = player(q, dark = name == "tablet"); val screen = running.last()
+            val root = p.window.decorView; val list = p.part<RecyclerView>("infoList")
+            p.onMetadata(described("x")); idle(); assertFalse("Live chat" in root.texts())
+            p.onMetadata(fake(mapOf("getTitle" to "Lofi", "getLiveChatKey" to "chat"))); idle(); assertTrue("Live chat" in root.texts())
+            var asked = 0; var s = PublishSubject.create<List<com.liskovsoft.mediaserviceinterfaces.data.ChatItem>>()
+            p.showChat("chat") { asked++; s = PublishSubject.create(); s }; idle()
+            assertTrue(s.hasObservers())
+            s.onNext((1..30).map { message(it) } + message(31, null)); idle()
+            assertEquals(31, list.adapter!!.itemCount)
+            assertTrue("the newest at the top", root.texts().first { "message" in it }.contains("message 30"))
+            s.onNext(listOf(message(30), message(32))); idle()
+            assertEquals("no message twice", 32, list.adapter!!.itemCount); assertTrue(root.texts().first { "message" in it }.contains("message 32"))
+            shot("chat-$name", p)
+            for (b in 0..9) s.onNext((100 + b * 50 until 150 + b * 50).map { message(it) }); idle()
+            assertEquals("capped", 1 + ChatAdapter.MAX, list.adapter!!.itemCount)
+            list.scrollBy(0, 2000); idle(); val top = (list.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition(); assertTrue(top > 0)
+            s.onNext(listOf(message(900), message(901))); idle()
+            assertEquals("stays where it is read", top + 2, (list.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition())
+
+            val before = s
+            screen.pause().stop(); assertFalse("in the background", before.hasObservers())
+            screen.start().resume(); idle(); assertEquals(2, asked); assertTrue(s.hasObservers())
+            s.onComplete(); idle(); screen.pause().stop(); screen.start().resume(); idle(); assertEquals("ended: not again", 2, asked)
+            p.showChat("chat") { s = PublishSubject.create(); s }; idle(); val last = s
+            @Suppress("DEPRECATION") p.onBackPressed(); idle()
+            assertFalse(p.isFinishing); assertFalse("closed", last.hasObservers()); assertTrue("Lofi" in root.texts())
+            p.showChat("chat") { s = PublishSubject.create(); s }; s.onComplete(); idle(); assertTrue("The chat has ended." in root.texts())
+            root.click("Close live chat"); assertTrue("Lofi" in root.texts())
+        }
+    }
+
+    // ------------------------------------------------------------------ picture-in-picture
+
+    @Test fun pictureInPicture() {
+        val pm = shadowOf(RuntimeEnvironment.getApplication().packageManager)
+        val p = player(phone); val screen = running.last(); val c = play(p, 0); c.silence(1_000_000)
+        val info = p.part<View>("infoList"); val controls = p.part<View>("controls")
+        fun leave(): Boolean { screen.userLeaving(); return p.isInPictureInPictureMode }
+        c.player.playWhenReady = true; idle()
+        assertFalse("the device can't", leave())
+        pm.setSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE, true)
+        c.player.playWhenReady = false; idle(); assertFalse("paused", leave())
+        c.player.playWhenReady = true; idle()
+        c.settings.prefs.edit().putBoolean("pip", false).commit(); assertFalse("switched off", leave())
+        c.settings.prefs.edit().putBoolean("pip", true).commit()
+        p.startActivity(Intent(p, QueueActivity::class.java)); assertFalse("to another screen of the app", leave())
+        screen.pause().resume()
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+        PlayerActivity::class.java.getDeclaredMethod("followLink", com.aktivesolutions.dalan.util.TextLinks.Target::class.java).apply { isAccessible = true }
+            .invoke(p, com.aktivesolutions.dalan.util.TextLinks.Target.Web("https://example.com")) // no browser: still here
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false)
+        assertTrue(leave())
+
+        val cfg = p.resources.configuration
+        p.onPictureInPictureModeChanged(true, cfg); idle()
+        assertEquals(View.GONE, info.visibility); assertEquals(View.GONE, controls.visibility); shot("pip", p)
+        p.part<View>("playerFrame").performClick(); idle(); assertEquals("no controls in the small window", View.GONE, controls.visibility)
+        c.player.playWhenReady = false; idle(); assertEquals(View.GONE, controls.visibility)
+        p.onPictureInPictureModeChanged(false, cfg); idle()
+        assertEquals(View.VISIBLE, info.visibility); assertEquals(View.VISIBLE, controls.visibility)
+    }
+
+    @Test fun closingTheSmallWindow() {
+        size(phone, false)
+        fun inWindow(): Pair<PlayerActivity, org.robolectric.android.controller.ActivityController<*>> {
+            val p = player(phone); val c = play(p, 0); c.silence(1_000_000); c.player.playWhenReady = true; idle()
+            p.onPictureInPictureModeChanged(true, p.resources.configuration); idle()
+            return p to running.last()
+        }
+        inWindow().let { (p, s) ->
+            p.onPictureInPictureModeChanged(false, p.resources.configuration); idle(); s.pause().resume(); idle()
+            assertFalse("expanded", p.isFinishing); s.pause().stop(); assertFalse("left later", p.isFinishing)
+        }
+        inWindow().let { (p, s) -> s.pause().stop(); assertFalse("the screen turned off", p.isFinishing)
+            p.onPictureInPictureModeChanged(false, p.resources.configuration); assertTrue("closed, stopped first", p.isFinishing) }
+        inWindow().let { (p, s) -> s.pause(); p.onPictureInPictureModeChanged(false, p.resources.configuration); s.stop(); assertTrue("closed, stopped last", p.isFinishing) }
+        inWindow().let { (p, _) -> p.onSessionClosed(); assertTrue("closed in the app", p.isFinishing) }
+        val p = player(phone); p.onSessionClosed(); assertFalse("the whole player stays", p.isFinishing)
+    }
+
+    @Test fun nothingLiesOnTheSmallWindow() {
+        val p = player(phone); val c = play(p, 0); c.silence(1_000_000)
+        p.onMetadata(described("x", 0L to "Red light", 60_000L to "Honeycomb")); idle()
+        p.window.decorView.click("Chapters")
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog(); assertTrue(sheet.isShowing)
+        p.onPictureInPictureModeChanged(true, p.resources.configuration); idle(); assertFalse(sheet.isShowing)
+    }
+
+    @Test @Config(sdk = [25]) fun noPictureInPictureBeforeAndroid8() {
+        size(phone, false)
+        shadowOf(RuntimeEnvironment.getApplication().packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE, true)
+        val p = player(phone); val c = play(p, 0); c.silence(1_000_000); c.player.playWhenReady = true; idle()
+        running.last().userLeaving()
+        assertFalse(PipUi.isSupported(p))
+        assertFalse("Picture-in-picture" in start<SettingsActivity>().window.decorView.texts())
+    }
+
+    @Test fun pictureInPictureShapesAndButtons() {
+        assertEquals(1920 to 1080, PipUi.ratio(1920, 1080)); assertEquals(1080 to 1920, PipUi.ratio(1080, 1920))
+        assertEquals("too wide for Android", 239 to 100, PipUi.ratio(3000, 1000)); assertEquals(100 to 239, PipUi.ratio(1000, 3000)); assertEquals("not known yet", 16 to 9, PipUi.ratio(0, 0))
+        size(phone, false); val a = start<MainActivity>()
+        fun titles(playing: Boolean, skip: Boolean): List<String> {
+            val params = PipUi.params(a, 16, 9, playing, skip, null)
+            @Suppress("UNCHECKED_CAST") return (android.app.PictureInPictureParams::class.java.getDeclaredMethod("getActions").apply { isAccessible = true }.invoke(params) as List<android.app.RemoteAction>).map { it.title.toString() }
+        }
+        assertEquals(listOf("Pause"), titles(true, false)); assertEquals(listOf("Play", "Next video"), titles(false, true))
+    }
+
+    @Test fun aRatingThatFailsIsTakenBack() {
+        size(phone, false); Repo.signedInForTest = true
+        val io = TestScheduler(); val sent = ArrayList<String>(); var fail = true
+        val p = player(phone); val c = play(p, 0)
+        RxJavaPlugins.setIoSchedulerHandler { io }
+        Repo.itemsForTest = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(MediaItemService::class.java)) { _, m, _ -> sent.add(m.name); if (fail) throw IllegalStateException("HTTP 403"); null } as MediaItemService
+        val none = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
+        p.window.decorView.click("Like"); assertEquals(MediaItemMetadata.LIKE_STATUS_LIKE, c.likeStatus)
+        p.window.decorView.click("Like") // while the first is on its way
+        io.triggerActions(); idle()
+        assertEquals(listOf("setLike"), sent); assertEquals(none, c.likeStatus); assertEquals("Couldn't update your rating. Try again.", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        fail = false
+        p.window.decorView.click("Like"); io.triggerActions(); idle(); assertEquals(MediaItemMetadata.LIKE_STATUS_LIKE, c.likeStatus)
+        p.window.decorView.click("Like"); io.triggerActions(); idle(); assertEquals(none, c.likeStatus); assertEquals(listOf("setLike", "setLike", "removeLike"), sent)
+    }
+
+    /** What Dalan does with an answer can take a while (looking up handles), so it mustn't happen on the main thread. */
+    @Test fun answersAreHandledOffTheMainThread() {
+        RxJavaPlugins.reset()
+        val at = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        val g = object : MediaGroup by group(null, emptyList()) { override fun getMediaItems(): MutableList<MediaItem> { at.add(Looper.myLooper() == Looper.getMainLooper()); return ArrayList() } }
+        val main = io.reactivex.android.schedulers.AndroidSchedulers.mainThread()
+        Repo.contentForTest = fake<ContentService>(mapOf("getGroupObserve" to Observable.just<MediaGroup>(g).observeOn(main)))
+        var delivered: Boolean? = null
+        val d = Repo.subscribedChannel("key").subscribe { delivered = Looper.myLooper() == Looper.getMainLooper() }
+        val end = System.currentTimeMillis() + 5_000
+        while (delivered == null && System.currentTimeMillis() < end) { idle(); Thread.sleep(10) }
+        d.dispose()
+        assertEquals(false, at.poll()); assertEquals("the screen gets it on the main thread", true, delivered)
     }
 
     /** The oldest Android that Robolectric can run: the app supports 5.0, where library themes and drawables break first. (No pictures: that

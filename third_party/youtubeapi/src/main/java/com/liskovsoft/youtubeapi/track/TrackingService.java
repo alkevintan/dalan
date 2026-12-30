@@ -18,6 +18,7 @@ public class TrackingService {
     private static TrackingService sInstance;
     private final TrackingApi mTrackingApi;
     private Triple<String, Float, Long> mPosition;
+    private String mPositionNonce; // DALAN: the playback of mPosition
 
     private TrackingService() {
         mTrackingApi = RetrofitHelper.create(TrackingApi.class);
@@ -33,6 +34,12 @@ public class TrackingService {
 
     public void updateWatchTime(String videoId, float positionSec, float lengthSeconds,
                                 String eventId, String visitorMonitoringData, String ofParam) {
+        updateWatchTime(videoId, positionSec, lengthSeconds, getAppService().getClientPlaybackNonce(), eventId, visitorMonitoringData, ofParam);
+    }
+
+    /** DALAN: with the nonce of the playback, which isn't the current one when another video has loaded since. */
+    public void updateWatchTime(String videoId, float positionSec, float lengthSeconds, String clientPlaybackNonce,
+                                String eventId, String visitorMonitoringData, String ofParam) {
         if (Helpers.anyNull(videoId, eventId, visitorMonitoringData, ofParam)) {
             return;
         }
@@ -40,15 +47,16 @@ public class TrackingService {
         updateWatchTimeFull(
                 videoId,
                 lengthSeconds,
-                getOldPositionSec(videoId, positionSec),
+                getOldPositionSec(videoId, clientPlaybackNonce, positionSec),
                 positionSec,
-                getAppService().getClientPlaybackNonce(),
+                clientPlaybackNonce,
                 eventId,
                 visitorMonitoringData,
                 ofParam
         );
 
         mPosition = new Triple<>(videoId, positionSec, System.currentTimeMillis());
+        mPositionNonce = clientPlaybackNonce;
     }
 
     private void updateWatchTimeFull(String videoId, float lengthSec, float oldPositionSec, float positionSec, String clientPlaybackNonce,
@@ -63,7 +71,7 @@ public class TrackingService {
             return;
         }
 
-        if (needNewRecord(videoId)) {
+        if (needNewRecord(videoId, clientPlaybackNonce)) {
             createWatchRecordLong(videoId, lengthSec, oldPositionSec, clientPlaybackNonce, eventId, visitorMonitoringData, ofParam);
         }
         //createWatchRecordLong(videoId, lengthSec, oldPositionSec, clientPlaybackNonce, eventId, visitorMonitoringData, ofParam);
@@ -135,20 +143,18 @@ public class TrackingService {
         return AppService.instance();
     }
 
-    private boolean needNewRecord(String videoId) {
-        return !containsRecord(videoId) || isRecordOutdated();
+    private boolean needNewRecord(String videoId, String nonce) {
+        return !containsRecord(videoId, nonce) || isRecordOutdated();
     }
 
-    private float getOldPositionSec(String videoId, float positionSec) {
-        return containsRecord(videoId) ? mPosition.getSecond() : positionSec < START_THRESHOLD_SEC ? 0 : positionSec;
+    private float getOldPositionSec(String videoId, String nonce, float positionSec) {
+        // DALAN: min, as the user can have gone back
+        return containsRecord(videoId, nonce) ? Math.min(mPosition.getSecond(), positionSec) : positionSec < START_THRESHOLD_SEC ? 0 : positionSec;
     }
 
-    private boolean previouslyAlmostWatched(String videoId, float lengthSec) {
-        return containsRecord(videoId) && lengthSec - mPosition.getSecond() < getEndThresholdSec(lengthSec);
-    }
-
-    private boolean containsRecord(String videoId) {
-        return mPosition != null && Helpers.equals(mPosition.getFirst(), videoId);
+    // DALAN: every playback needs a record of its own, also the next one of the same video
+    private boolean containsRecord(String videoId, String nonce) {
+        return mPosition != null && Helpers.equals(mPosition.getFirst(), videoId) && Helpers.equals(mPositionNonce, nonce);
     }
 
     private boolean isRecordOutdated() {

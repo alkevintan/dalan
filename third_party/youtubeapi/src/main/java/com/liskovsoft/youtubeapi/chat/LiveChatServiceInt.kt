@@ -7,57 +7,57 @@ import com.liskovsoft.youtubeapi.chat.gen.getActions
 import com.liskovsoft.youtubeapi.chat.gen.getContinuation
 import com.liskovsoft.youtubeapi.chat.impl.ChatItemImpl
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
-import java.io.InterruptedIOException
-import java.net.SocketTimeoutException
 
 internal object LiveChatServiceInt {
     private val TAG = LiveChatServiceInt::class.simpleName
-    private val mApi = RetrofitHelper.create(LiveChatApi::class.java)
+    private const val RETRY_MS = 5_000L
+    private const val MIN_PAUSE_MS = 500L
+    private const val MAX_ENDS = 3
+    private val mApi by lazy { RetrofitHelper.create(LiveChatApi::class.java) }
 
-    fun openLiveChat(chatKey: String, onChatItem: OnChatItem) {
-        // It's common to stream to be interrupted multiple times
-        while (true) {
+    /**
+     * DALAN: rewritten. Upstream only noticed an interruption while it slept: interrupted during a request it went on for good,
+     * without a pause. It also retried without a pause while there was no network, and never noticed the end of a chat.
+     */
+    fun openLiveChat(chatKey: String, onChatItem: OnChatItem, isStopped: () -> Boolean) =
+        listen(chatKey, onChatItem, isStopped, ::getLiveChatResult, Thread::sleep)
+
+    internal fun listen(chatKey: String, onChatItem: OnChatItem, isStopped: () -> Boolean, fetch: (String) -> LiveChatResult?, sleep: (Long) -> Unit) {
+        var key = chatKey
+        var ends = 0
+        while (!isStopped()) {
+            var pauseMs = RETRY_MS
             try {
-                openLiveChatInt(chatKey, onChatItem)
-                Thread.sleep(5_000) // fix too frequent request
-            } catch (e: SocketTimeoutException) {
-                Log.e(TAG, "Connection hanged. Reconnecting...")
-            } catch (e: InterruptedIOException) {
-                Log.e(TAG, "Oops. Stopping. Listening thread interrupted.")
-                break
-            } catch (e: InterruptedException) {
-                Log.e(TAG, "Oops. Stopping. Listening thread interrupted.")
-                break
+                val result = fetch(key) // null: no answer
+                if (isStopped()) return
+                result?.getActions()?.forEach { it?.let { onChatItem.onChatItem(ChatItemImpl(it)) } }
+
+                val continuation = result?.getContinuation()
+                val next = continuation?.continuation
+                if (!next.isNullOrEmpty()) {
+                    ends = 0
+                    key = next
+                    pauseMs = continuation.timeoutMs?.toLong()?.coerceAtLeast(MIN_PAUSE_MS) ?: RETRY_MS
+                } else if (result != null) {
+                    // It's common for a stream to be interrupted: the end is only the end when it stays that way.
+                    if (++ends >= MAX_ENDS) return
+                    key = chatKey
+                }
             } catch (e: NullPointerException) {
                 Log.e(TAG, "Oops. Stopping. Got NPE.")
                 e.printStackTrace()
-                break
+                return
             } catch (e: Throwable) {
-                Log.e(TAG, e.message)
-                // Continue to listen whichever is happening.
+                // No network, or a request that failed: try again after a pause.
                 // Android 4.4: StackOverflowError sometimes (is it recoverable?)
+                Log.e(TAG, e.message)
+                key = chatKey
             }
-        }
-    }
-
-    private fun openLiveChatInt(chatKey: String, onChatItem: OnChatItem) {
-        var continuationKey: String? = chatKey
-        var timeoutMs: Int?
-
-        while (true) {
-            if (continuationKey.isNullOrEmpty()) {
-                break
+            try {
+                if (!isStopped()) sleep(pauseMs)
+            } catch (e: InterruptedException) {
+                return
             }
-
-            val chatResult = getLiveChatResult(continuationKey)
-            val continuation = chatResult?.getContinuation()
-            continuationKey = continuation?.continuation
-            timeoutMs = continuation?.timeoutMs
-
-            val actions = chatResult?.getActions()
-            actions?.forEach { it?.let { onChatItem.onChatItem(ChatItemImpl(it)) } }
-
-            timeoutMs?.run { Thread.sleep(timeoutMs.toLong()) }
         }
     }
 

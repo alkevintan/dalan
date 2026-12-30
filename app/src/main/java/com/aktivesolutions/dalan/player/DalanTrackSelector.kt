@@ -18,6 +18,8 @@ class DalanTrackSelector : DefaultTrackSelector() {
     @Volatile var settings: PolicySettings = PolicySettings()
     /** null = Auto. */
     @Volatile var chosenHeight: Int? = null
+    /** The audio language the user picked (as in [audioLanguages]), or null. */
+    @Volatile var chosenAudio: String? = null
     /** Whether the side-loaded caption track should be rendered. */
     @Volatile var captionsEnabled: Boolean = false
 
@@ -27,6 +29,16 @@ class DalanTrackSelector : DefaultTrackSelector() {
     /** Height of the track(s) the policy picked last, 0 if unknown. */
     @Volatile var selectedHeight: Int = 0
         private set
+
+    /** Audio languages to choose from, empty when there is only one. */
+    @Volatile var audioLanguages: List<String> = emptyList()
+        private set
+    /** The audio language that plays, if the video names it. */
+    @Volatile var selectedAudio: String? = null
+        private set
+
+    /** Forgets what was picked for the last video. */
+    fun reset() { chosenHeight = null; chosenAudio = null; audioLanguages = emptyList(); selectedAudio = null }
 
     private val systemLanguageName: String? =
         java.util.Locale.getDefault().getDisplayLanguage(java.util.Locale.ENGLISH).takeIf { it.isNotBlank() }
@@ -64,10 +76,12 @@ class DalanTrackSelector : DefaultTrackSelector() {
                 }
                 C.TRACK_TYPE_AUDIO -> if (!audioDone && groups.length > 0) {
                     val aTracks = audioTracks(groups, rendererFormatSupports[r])
-                    val pick = TrackPolicy.pickAudio(aTracks, systemLanguageName)
+                    audioLanguages = TrackPolicy.audioLanguages(aTracks)
+                    val pick = TrackPolicy.pickAudio(aTracks, systemLanguageName, chosenAudio)
                     Log.d(TAG, "audio tracks:\n" + TrackPolicy.describeAudio(aTracks) + "\n  -> pick=$pick")
                     if (pick != null) {
                         defs[r] = TrackSelection.Definition(groups.get(pick.group), pick.tracks.toIntArray(), C.SELECTION_REASON_UNKNOWN, null)
+                        selectedAudio = aTracks.firstOrNull { it.group == pick.group && it.index == pick.tracks[0] }?.language
                         audioDone = true
                     }
                 }

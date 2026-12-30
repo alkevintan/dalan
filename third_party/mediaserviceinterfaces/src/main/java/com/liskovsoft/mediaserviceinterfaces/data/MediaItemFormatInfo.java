@@ -16,6 +16,11 @@ public interface MediaItemFormatInfo extends FormatInfoProvision {
     // video metadata
     String getLengthSeconds();
 
+    /** DALAN: identifies this playback in the watch history (cpn): the one its player request was made with. Null if there is none. */
+    default String getPlaybackNonce() { return null; }
+    /** DALAN */
+    default void setPlaybackNonce(String nonce) { }
+
     /**
      * How long the media is: the longest of the adaptive formats (approxDurationMs, e.g. 1971792), so none of them is cut short.
      * The whole seconds of {@link #getLengthSeconds()} are rounded: past the media's end (1972), or short of it. A format more

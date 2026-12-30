@@ -152,6 +152,7 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     private var _isStreamSeekable: Boolean = false
 
     private var _isSynced: Boolean = false
+    private var _playbackNonce: String? = null // DALAN
     private var _eventId: String? = null
     private var _visitorMonitoringData: String? = null
     private var _ofParam: String? = null
@@ -268,6 +269,10 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     override fun isUnplayable() = _isUnplayable
 
     override fun isSynced() = _isSynced
+
+    override fun getPlaybackNonce() = _playbackNonce // DALAN
+
+    override fun setPlaybackNonce(nonce: String?) { _playbackNonce = nonce } // DALAN
 
     override fun isAuth() = _isAuth
 

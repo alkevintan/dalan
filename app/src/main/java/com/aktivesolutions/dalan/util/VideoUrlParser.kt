@@ -3,15 +3,32 @@ package com.aktivesolutions.dalan.util
 /** A YouTube video reference extracted from a URL or shared text. */
 data class ParsedVideo(val videoId: String, val startSeconds: Int = 0)
 
+/** What a YouTube link leads to. */
+sealed class YouTubeLink {
+    data class Video(val video: ParsedVideo) : YouTubeLink()
+    data class Channel(val id: String) : YouTubeLink()
+    /** A channel's address without its id: [path] is "@handle", "c/name" or "user/name". */
+    data class NamedChannel(val path: String) : YouTubeLink() {
+        val name get() = path.substringAfter('/')
+        val url get() = "https://www.youtube.com/$path"
+    }
+    data class Playlist(val id: String) : YouTubeLink()
+}
+
 /** Pure-Kotlin YouTube URL parser (no android.net.Uri, so it is unit-testable on the JVM). */
 object VideoUrlParser {
     private val ID = Regex("^[A-Za-z0-9_-]{11}$")
-    private val URL_IN_TEXT = Regex("""(?i)(?:https?://)?(?:[a-z0-9-]+\.)?(?:youtube\.com|youtu\.be)/[^\s<>"']*""")
+    private val CHANNEL = Regex("^UC[A-Za-z0-9_-]{22}$")
+    private val LIST = Regex("^[A-Za-z0-9_-]{2,}$")
+    private val URL_IN_TEXT = Regex("""(?i)(?<![a-z0-9.-])(?:https?://)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be)/[^\s<>"']*""")
     private val HOST_PATH = Regex("""(?i)^(?:https?://)?([^/?#\s]+)(/[^?#\s]*)?(?:\?([^#\s]*))?(?:#(\S*))?$""")
     private val TIME_HMS = Regex("""^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$""", RegexOption.IGNORE_CASE)
 
     /** Parses a single URL. Returns null if it isn't a recognised YouTube video URL. */
-    fun parse(url: String?): ParsedVideo? {
+    fun parse(url: String?): ParsedVideo? = (parseLink(url) as? YouTubeLink.Video)?.video
+
+    /** Parses a link to a video, channel or playlist. A video that is opened from a playlist is a video. */
+    fun parseLink(url: String?): YouTubeLink? {
         if (url.isNullOrBlank()) return null
         val m = HOST_PATH.matchEntire(url.trim()) ?: return null
         val host = m.groupValues[1].lowercase().substringBefore(':')
@@ -23,6 +40,7 @@ object VideoUrlParser {
             host == "youtu.be" -> path.trim('/').substringBefore('/')
             host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") -> {
                 val segs = path.split('/').filter { it.isNotEmpty() }
+                page(segs, query["list"])?.let { return it }
                 when {
                     segs.isEmpty() -> null
                     segs[0] == "watch" -> query["v"]
@@ -34,18 +52,35 @@ object VideoUrlParser {
         }
         if (id == null || !ID.matches(id)) return null
         val t = query["t"] ?: query["start"] ?: query["time_continue"] ?: fragment["t"]
-        return ParsedVideo(id, parseTimestamp(t))
+        return YouTubeLink.Video(ParsedVideo(id, parseTimestamp(t)))
     }
 
-    /** Finds the first YouTube URL in free text (e.g. a share intent) and parses it. */
-    fun parseFromText(text: String?): ParsedVideo? {
+    /** The channel or playlist a path leads to, if it is one of those. */
+    private fun page(segs: List<String>, list: String?): YouTubeLink? {
+        val first = segs.firstOrNull()?.let { if (it.startsWith("%40")) "@" + it.drop(3) else it } ?: return null
+        val second = segs.getOrNull(1)
+        return when {
+            first == "playlist" -> list?.takeIf { LIST.matches(it) }?.let { YouTubeLink.Playlist(it) }
+            first == "channel" -> second?.takeIf { CHANNEL.matches(it) }?.let { YouTubeLink.Channel(it) }
+            first.startsWith("@") && first.length > 1 -> YouTubeLink.NamedChannel(first)
+            (first == "c" || first == "user") && second != null -> YouTubeLink.NamedChannel("$first/$second")
+            else -> null
+        }
+    }
+
+    /** Finds the first YouTube link in free text (e.g. a share intent) that leads somewhere. */
+    fun parseLinkFromText(text: String?): YouTubeLink? {
         if (text.isNullOrBlank()) return null
-        parse(text)?.let { return it }
+        parseLink(text)?.let { return it }
         for (match in URL_IN_TEXT.findAll(text)) {
-            parse(match.value.trimEnd('.', ',', ')', ';'))?.let { return it }
+            parseLink(match.value.trimEnd { !endsLink(it) })?.let { return it }
         }
         return null
     }
+
+    /** Whether a link in a text can end with [c]. If not, it belongs to the sentence. A handle can have letters of any language. */
+    private fun endsLink(c: Char) = c.isLetterOrDigit() || c in "/=%_-" ||
+        c.category == CharCategory.NON_SPACING_MARK || c.category == CharCategory.COMBINING_SPACING_MARK
 
     /** Accepts "90", "90s", "1m30s", "1h2m3s". Returns 0 for anything else. */
     fun parseTimestamp(t: String?): Int {

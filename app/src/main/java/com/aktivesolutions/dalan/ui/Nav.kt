@@ -2,10 +2,13 @@ package com.aktivesolutions.dalan.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.player.MixQueue
+import com.aktivesolutions.dalan.util.ShareLinks
+import com.aktivesolutions.dalan.util.YouTubeLink
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 
 object Nav {
@@ -35,6 +38,26 @@ object Nav {
                 } else {
                     openVideo(context, id, item.title, item.author)
                 }
+            }
+        }
+    }
+
+    /** Opens what a YouTube link leads to. */
+    fun openLink(context: Context, link: YouTubeLink) {
+        fun channel() = Intent(context, ChannelActivity::class.java).putExtra(ChannelActivity.EXTRA_FROM_LINK, true)
+        when (link) {
+            is YouTubeLink.Video -> context.startActivity(videoIntent(context, link.video.videoId).putExtra(PlayerActivity.EXTRA_START_SECONDS, link.video.startSeconds))
+            is YouTubeLink.Channel -> context.startActivity(channel().putExtra(ChannelActivity.EXTRA_CHANNEL_ID, link.id))
+            is YouTubeLink.NamedChannel -> context.startActivity(channel().putExtra(ChannelActivity.EXTRA_LINK, link.url).putExtra(ChannelActivity.EXTRA_NAME, Uri.decode(link.name)))
+            is YouTubeLink.Playlist -> {
+                val seed = MixQueue.seedVideoId(link.id) // a mix has no page
+                if (seed != null) openVideo(context, seed, mixId = link.id)
+                else context.startActivity(
+                    Intent(context, ChannelActivity::class.java)
+                        .putExtra(ChannelActivity.EXTRA_PLAYLIST, true)
+                        .putExtra(ChannelActivity.EXTRA_PLAYLIST_ID, link.id.removePrefix("VL"))
+                        .putExtra(ChannelActivity.EXTRA_SHARE_LINK, ShareLinks.playlist(link.id))
+                )
             }
         }
     }
@@ -71,13 +94,15 @@ object Nav {
      */
     fun openVideo(context: Context, videoId: String, title: String? = null, author: String? = null, mixId: String? = null) {
         context.startActivity(
-            Intent(context, PlayerActivity::class.java)
-                // Reuse the running player (singleTop) instead of stacking a second one on the same service.
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                .putExtra(PlayerActivity.EXTRA_VIDEO_ID, videoId)
+            videoIntent(context, videoId)
                 .putExtra(PlayerActivity.EXTRA_TITLE, title)
                 .putExtra(PlayerActivity.EXTRA_AUTHOR, author)
                 .putExtra(PlayerActivity.EXTRA_MIX_ID, mixId)
         )
     }
+
+    private fun videoIntent(context: Context, videoId: String) = Intent(context, PlayerActivity::class.java)
+        // Reuse the running player (singleTop) instead of stacking a second one on the same service.
+        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        .putExtra(PlayerActivity.EXTRA_VIDEO_ID, videoId)
 }

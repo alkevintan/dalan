@@ -46,6 +46,13 @@ class DalanItemWrapperTest {
         assertNull(w.getVideoId())
     }
 
+    @Test fun courseTileIsPlaylist() {
+        val w = parse("""{"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_COURSE","onSelectCommand":{"browseEndpoint":{"browseId":"VLPLx"}}}}""")
+        assertEquals(MediaItem.TYPE_PLAYLIST, w.getType())
+        val query = parse("""{"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_EDU","onSelectCommand":{"searchEndpoint":{"query":"x"}}}}""")
+        assertEquals(MediaItem.TYPE_UNDEFINED, query.getType())
+    }
+
     @Test fun regularTilesUnchanged() {
         val video = parse("""{"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_VIDEO","contentId":"v","onSelectCommand":{"watchEndpoint":{"videoId":"v"}}}}""")
         assertEquals(MediaItem.TYPE_VIDEO, video.getType())

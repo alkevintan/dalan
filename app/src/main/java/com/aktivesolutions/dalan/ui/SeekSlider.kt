@@ -25,8 +25,16 @@ class SeekSlider(context: Context) : Slider(context) {
     var hasDuration = false
         private set
 
+    /** Where chapters start, in ms: a mark on the track for each. */
+    var marks: List<Long> = emptyList()
+        set(v) { if (v != field) { field = v; invalidate() } }
+    private val markPaint = Paint().apply { color = 0xCC000000.toInt() }
+
+    /** What the time bubble says after the time, such as the chapter there. */
+    var labelFor: (Long) -> String? = { null }
+
     init {
-        setLabelFormatter { formatDuration(it.toLong()).ifEmpty { "0:00" } }
+        setLabelFormatter { v -> formatDuration(v.toLong()).ifEmpty { "0:00" } + labelFor(v.toLong())?.let { " · $it" }.orEmpty() }
         clearRange()
     }
 
@@ -40,6 +48,9 @@ class SeekSlider(context: Context) : Slider(context) {
         valueTo = 1f
         isEnabled = false
     }
+
+    /** Where the handle is in this view. */
+    fun thumbX() = trackSidePadding + trackWidth * (value / valueTo)
 
     fun setTimes(position: Long, buffered: Long, duration: Long) {
         if (duration <= 0) { if (hasDuration) clearRange(); return }
@@ -75,6 +86,17 @@ class SeekSlider(context: Context) : Slider(context) {
             }
         }
         super.onDraw(canvas)
+        if (hasDuration && marks.isNotEmpty()) {
+            val left = trackSidePadding.toFloat()
+            val thumb = left + trackWidth * (value / valueTo)
+            val clear = thumbTrackGapSize + thumbWidth / 2f + dp(context, 1)
+            for (m in marks) {
+                if (m <= 0 || m >= valueTo) continue
+                val x = left + trackWidth * (m / valueTo)
+                if (x > thumb - clear && x < thumb + clear) continue // under the handle
+                canvas.drawRect(x - dp(context, 1), (height - trackHeight) / 2f, x + dp(context, 1), (height + trackHeight) / 2f, markPaint)
+            }
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

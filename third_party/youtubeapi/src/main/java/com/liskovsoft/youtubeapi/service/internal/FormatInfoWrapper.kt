@@ -142,6 +142,8 @@ internal object FormatInfoWrapper {
 
             if (result != null && infoTester(result)) {
                 persistRecentTypeIfNeeded(nextClient, result)
+                // DALAN: kept with the info, since the current one changes with the next fetch
+                result.setPlaybackNonce(try { AppService.instance().clientPlaybackNonce } catch (e: Exception) { null })
                 return result
             }
 

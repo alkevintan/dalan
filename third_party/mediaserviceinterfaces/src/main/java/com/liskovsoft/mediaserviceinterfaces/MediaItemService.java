@@ -34,6 +34,8 @@ public interface MediaItemService {
     //MediaGroup continueGroup(MediaGroup mediaGroup);
     void updateHistoryPosition(MediaItem item, float positionSec);
     void updateHistoryPosition(String videoId, float positionSec);
+    /** DALAN: the same for a video whose format info is at hand, so it isn't fetched again when another video has loaded since. */
+    void updateHistoryPosition(MediaItemFormatInfo formatInfo, float positionSec);
     void setLike(MediaItem item);
     void removeLike(MediaItem item);
     void setDislike(MediaItem item);

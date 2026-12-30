@@ -10,5 +10,6 @@ Description: |-
     Plays YouTube on phones, tablets and TV boxes that the official app has dropped, or that run it badly.
     Needs Android 5.0 or later and a device that runs 32-bit ARM apps.
     No Google account or Play Services needed; signing in is optional.
-    Background audio, captions, resume, a queue, a sleep timer, comments, channel tabs, sharing and content filters.
-    Signed in: your playlists, likes and recommendations. Pick the language and country for content.
+    Background audio, picture-in-picture, captions, audio languages, chapters, seek previews, double-tap to skip, resume, a queue and a sleep timer.
+    Search filters, comments, live chat (read only), channel tabs, sharing, opening YouTube links and content filters.
+    Signed in: subscribe, rate videos, your playlists, recommendations and watch history (can be switched off). Pick the language and country for content.

@@ -232,4 +232,21 @@ class TrackPolicyTest {
         val desc = a(0, 0, 140, 128_000, lang = "English (descriptive)", orig = false).copy(isDescriptive = true)
         assertEquals(Pick(1, listOf(0)), TrackPolicy.pickAudio(listOf(desc, dubFr.copy(group = 1)), "German"))
     }
+
+    private fun dubs() = listOf(
+        a(0, 0, 140, 128_000, lang = "fr (dubbed)", orig = false), a(1, 0, 140, 128_000, lang = "en (original)", orig = true), a(1, 1, 139, 48_000, lang = "en (original)", orig = true),
+        a(2, 0, 251, 160_000, lang = "en (original)", orig = true, aac = false), a(3, 0, 140, 128_000, lang = "de (dubbed)", orig = false),
+        a(4, 0, 140, 128_000, lang = "en (descriptive)", orig = false).copy(isDescriptive = true), a(5, 0, 140, 128_000, lang = "xx (dubbed)", orig = false).copy(supported = false))
+
+    @Test fun audioLanguagesToChooseFrom() {
+        assertEquals(listOf("en (original)", "de (dubbed)", "fr (dubbed)", "en (descriptive)"), TrackPolicy.audioLanguages(dubs()))
+        assertEquals("one language in two formats", emptyList<String>(), TrackPolicy.audioLanguages(dubs().filter { it.language == "en (original)" }))
+        assertEquals(emptyList<String>(), TrackPolicy.audioLanguages(listOf(a(0, 0, 140, 128_000, lang = null, orig = true))))
+    }
+
+    @Test fun chosenAudioLanguage() {
+        assertEquals(Pick(3, listOf(0)), TrackPolicy.pickAudio(dubs(), "French", "de (dubbed)"))
+        assertEquals("best track of that language", Pick(1, listOf(0)), TrackPolicy.pickAudio(dubs(), null, "en (original)"))
+        assertEquals("not in this video", Pick(1, listOf(0)), TrackPolicy.pickAudio(dubs(), null, "es (dubbed)"))
+    }
 }

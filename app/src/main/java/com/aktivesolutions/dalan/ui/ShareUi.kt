@@ -22,7 +22,7 @@ object ShareUi {
         if (!title.isNullOrBlank()) send.putExtra(Intent.EXTRA_SUBJECT, title)
         val chooser = Intent.createChooser(send, c.getString(R.string.share))
         // Dalan opens shared links itself: no use in the list.
-        if (Build.VERSION.SDK_INT >= 24) chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(c, PlayerActivity::class.java)))
+        if (Build.VERSION.SDK_INT >= 24) chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(c, LinkActivity::class.java)))
         c.startActivity(chooser)
     }
 }

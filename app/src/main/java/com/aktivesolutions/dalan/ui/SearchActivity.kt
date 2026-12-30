@@ -1,7 +1,9 @@
 package com.aktivesolutions.dalan.ui
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +12,9 @@ import android.widget.LinearLayout
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.Repo
+import com.aktivesolutions.dalan.data.SearchFilters
+import com.google.android.material.R as MR
+import com.google.android.material.button.MaterialButton
 import io.reactivex.disposables.Disposable
 
 /**
@@ -23,12 +28,15 @@ class SearchActivity : ThemedActivity() {
     private var query = ""
     private var channelId: String? = null
     private var action: Disposable? = null
+    private var filters = SearchFilters()
+    private var filterBtn: MaterialButton? = null
     private var filtersSeen = Filters.version
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         query = savedInstanceState?.getString(EXTRA_QUERY) ?: intent.getStringExtra(EXTRA_QUERY) ?: ""
         channelId = intent.getStringExtra(EXTRA_CHANNEL_ID)
+        filters = SearchFilters.restore(savedInstanceState?.getIntArray("filters"))
         val name = intent.getStringExtra(EXTRA_CHANNEL_NAME)
         val hint = when {
             channelId == null -> getString(R.string.search_hint)
@@ -49,12 +57,19 @@ class SearchActivity : ThemedActivity() {
         search.query = query
         search.onCancel = { if (query.isEmpty()) finish() }
         val top = row(this)
+        top.clipToPadding = false // the buttons' touch areas reach into it
         top.setPadding(edgeMargin - dp(this, 12), dp(this, 8), edgeMargin, dp(this, 8))
         top.addView(iconButton(this, R.drawable.ic_arrow_back, R.string.back) { finish() }, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
         val barBox = FrameLayout(this)
         search.bar.maxWidth = dp(this, 720)
         barBox.addView(search.bar, FrameLayout.LayoutParams(MATCH, dp(this, 48)))
         top.addView(barBox, LinearLayout.LayoutParams(0, dp(this, 48), 1f).apply { leftMargin = dp(this@SearchActivity, 4) })
+        if (channelId == null) { // YouTube has no filters for one channel
+            val b = iconButton(this, R.drawable.ic_tune, R.string.search_filters) { SearchFilterUi.show(this, filters) { filters = it; bindFilters(); if (query.isNotEmpty()) load() } } as MaterialButton
+            filterBtn = b
+            bindFilters()
+            top.addView(b, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)).apply { leftMargin = dp(this@SearchActivity, 4); rightMargin = -dp(this@SearchActivity, 12) })
+        }
         val root = column(this)
         root.addView(top)
         root.addView(feed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -63,11 +78,20 @@ class SearchActivity : ThemedActivity() {
         if (query.isEmpty()) feed.visibility = View.INVISIBLE else load()
     }
 
+    /** Filled while there are filters. */
+    private fun bindFilters() {
+        val b = filterBtn ?: return
+        val on = filters.count > 0
+        b.backgroundTintList = ColorStateList.valueOf(if (on) themeColor(MR.attr.colorSecondaryContainer) else Color.TRANSPARENT)
+        b.iconTint = ColorStateList.valueOf(themeColor(if (on) MR.attr.colorOnSecondaryContainer else R.attr.dalanTextSecondary))
+        b.contentDescription = if (on) resources.getQuantityString(R.plurals.search_filters_on, filters.count, filters.count) else getString(R.string.search_filters)
+    }
+
     private fun load() {
         action?.dispose()
         feed.visibility = View.VISIBLE
         feed.showLoading()
-        val results = channelId?.let { id -> Repo.channelSearch(id, query).map { listOf(it) } } ?: Repo.search(query)
+        val results = channelId?.let { id -> Repo.channelSearch(id, query).map { listOf(it) } } ?: Repo.search(query, filters.options)
         action = results.subscribe(
             { groups -> feed.showGroups(groups, sections = false) },
             { e -> feed.showError(e.message) { load() } },
@@ -88,6 +112,7 @@ class SearchActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(EXTRA_QUERY, query)
+        outState.putIntArray("filters", filters.save())
     }
 
     @Deprecated("Deprecated in Java")

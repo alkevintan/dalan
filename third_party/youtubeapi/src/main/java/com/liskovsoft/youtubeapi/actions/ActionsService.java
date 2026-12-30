@@ -8,6 +8,7 @@ import com.liskovsoft.youtubeapi.browse.v1.BrowseService;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 
 import retrofit2.Call;
+import retrofit2.Response;
 
 public class ActionsService {
     private static final String TAG = ActionsService.class.getSimpleName();
@@ -21,28 +22,28 @@ public class ActionsService {
         Call<ActionResult> wrapper =
                 mActionsApi.setLike(ActionsApiHelper.getLikeActionQuery(videoId));
 
-        RetrofitHelper.get(wrapper); // ignore result
+        execute(wrapper);
     }
 
     public void removeLike(String videoId) {
         Call<ActionResult> wrapper =
                 mActionsApi.removeLike(ActionsApiHelper.getLikeActionQuery(videoId));
 
-        RetrofitHelper.get(wrapper); // ignore result
+        execute(wrapper);
     }
 
     public void setDislike(String videoId) {
         Call<ActionResult> wrapper =
                 mActionsApi.setDislike(ActionsApiHelper.getLikeActionQuery(videoId));
 
-        RetrofitHelper.get(wrapper); // ignore result
+        execute(wrapper);
     }
 
     public void removeDislike(String videoId) {
         Call<ActionResult> wrapper =
                 mActionsApi.removeDislike(ActionsApiHelper.getLikeActionQuery(videoId));
 
-        RetrofitHelper.get(wrapper); // ignore result
+        execute(wrapper);
     }
 
     /**
@@ -57,7 +58,7 @@ public class ActionsService {
         Call<ActionResult> wrapper =
                 mActionsApi.subscribe(ActionsApiHelper.getSubscribeActionQuery(channelId, params));
 
-        RetrofitHelper.get(wrapper); // ignore result
+        execute(wrapper);
     }
 
     public void unsubscribe(String channelId) {
@@ -69,7 +70,16 @@ public class ActionsService {
         Call<ActionResult> wrapper =
                 mActionsApi.unsubscribe(ActionsApiHelper.getSubscribeActionQuery(channelId, null));
 
-        RetrofitHelper.get(wrapper); // ignore result
+        execute(wrapper);
+    }
+
+    /** DALAN: a refused change isn't ignored */
+    private static void execute(Call<ActionResult> wrapper) {
+        Response<ActionResult> response = RetrofitHelper.getResponse(wrapper);
+
+        if (response == null || !response.isSuccessful()) {
+            throw new IllegalStateException("Not saved: " + (response == null ? "no connection" : "HTTP " + response.code()));
+        }
     }
 
     public void pauseWatchHistory() {

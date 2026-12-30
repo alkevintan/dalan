@@ -57,6 +57,43 @@ class QueuePlaybackTest {
 
     private fun ended() = c.onPlayerStateChanged(true, Player.STATE_ENDED)
 
+    /** Watched to its end: the bar on its card is full, and it starts over next time. */
+    @Test fun aFinishedVideo() {
+        com.aktivesolutions.dalan.data.ResumeStore.forget()
+        val store = com.aktivesolutions.dalan.data.ResumeStore.get(RuntimeEnvironment.getApplication())
+        PlaybackController::class.java.getDeclaredField("resume").apply { isAccessible = true }.set(c, store)
+        autoplay(false)
+        c.open("done"); PlaybackController::class.java.getDeclaredField("formatInfo").apply { isAccessible = true }
+            .set(c, fake<com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo>(mapOf("getLengthSeconds" to "600")))
+        ended()
+        assertEquals(1f, store.watched("done"), 0f); assertEquals(0L, store.resumeFor("done"))
+        com.aktivesolutions.dalan.data.ResumeStore.forget()
+    }
+
+    @Test fun openingAnEndedVideoAgainStartsItOver() {
+        autoplay(false)
+        c.open("again")
+        c.selector.setParameters(c.selector.buildUponParameters().apply { for (i in 0 until c.player.rendererCount) setRendererDisabled(i, true) }) // no sound card here
+        c.player.prepare(com.google.android.exoplayer2.source.SilenceMediaSource(60_000_000), true, true)
+        fun until(what: () -> Boolean) { val end = System.currentTimeMillis() + 5_000; while (!what() && System.currentTimeMillis() < end) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20)); Thread.sleep(5) }; assertTrue(what()) }
+        until { c.player.duration == 60_000L }
+        c.player.seekTo(60_000); until { c.player.playbackState == Player.STATE_ENDED }
+        c.player.playWhenReady = false
+        c.open("again")
+        assertEquals(0L, c.player.currentPosition); assertTrue(c.player.playWhenReady)
+    }
+
+    @Test fun aTimePickedWhileLoadingIsKept() {
+        autoplay(false)
+        c.selector.setParameters(c.selector.buildUponParameters().apply { for (i in 0 until c.player.rendererCount) setRendererDisabled(i, true) }) // no sound card here
+        val start = PlaybackController::class.java.declaredMethods.single { it.name == "start" }.apply { isAccessible = true }
+        fun streamsArrive() { start.invoke(c, com.google.android.exoplayer2.source.SilenceMediaSource(600_000_000), 5_000L, fake<com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo>(emptyMap()), SourceKind.values().first()) }
+        c.open("slow"); c.seekTo(460_000); streamsArrive()
+        assertEquals("not where it would have started", 460_000L, c.player.currentPosition)
+        c.open("slow", force = true); streamsArrive(); assertEquals("once", 5_000L, c.player.currentPosition)
+        c.open("other"); c.seekTo(300_000); c.open("next"); streamsArrive(); assertEquals("not for the next video", 5_000L, c.player.currentPosition)
+    }
+
     @Test fun queueThenRelated() {
         c.open("a"); loaded(item("r"))
         PlayQueue.add(listOf(item("q1"), item("q2")), next = false)

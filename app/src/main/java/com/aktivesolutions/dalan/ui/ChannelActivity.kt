@@ -11,9 +11,12 @@ import com.aktivesolutions.dalan.data.ChannelTab
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
+import com.aktivesolutions.dalan.data.Subscriptions
 import com.aktivesolutions.dalan.util.ShareLinks
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.tabs.TabLayout
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
 import io.reactivex.Observable
 import io.reactivex.disposables.Disposable
 import java.util.concurrent.TimeoutException
@@ -31,6 +34,9 @@ class ChannelActivity : ThemedActivity() {
     private var channelId: String? = null
     private var isPlaylist = false
     private var action: Disposable? = null
+    private var details: Disposable? = null
+    private var nameWanted = false
+    private lateinit var subscribe: MaterialButton
     private var filtersSeen = Filters.version
     private lateinit var top: TopBar
     private lateinit var share: View
@@ -39,6 +45,15 @@ class ChannelActivity : ThemedActivity() {
     private lateinit var playAll: View
     private var playlist: MediaGroup? = null
     private var playAllAction: Disposable? = null
+
+    /** In the bar when that has room, else in a row of its own below it. */
+    private fun placeSubscribe(root: LinearLayout) {
+        (subscribe.parent as? LinearLayout)?.removeView(subscribe)
+        if (widthClass == WidthClass.COMPACT) root.addView(subscribe, 1, LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { leftMargin = edgeMargin; bottomMargin = dp(this@ChannelActivity, 4) })
+        else top.addView(subscribe, top.indexOfChild(search), LinearLayout.LayoutParams(WRAP, dp(this, 48)).apply { leftMargin = dp(this@ChannelActivity, 8) })
+    }
+
+    private val subscriptionsChanged: () -> Unit = { bindSubscribe(subscribe, channelId.takeIf { !isPlaylist }, top.title.text.toString()) }
 
     /** No name was passed in: use the title of the loaded feed, if it has one, else leave the name out. */
     private fun fallbackName(g: MediaGroup?) {
@@ -53,6 +68,7 @@ class ChannelActivity : ThemedActivity() {
         channelId = intent.getStringExtra(EXTRA_CHANNEL_ID)
         isPlaylist = intent.getBooleanExtra(EXTRA_PLAYLIST, false)
         wantedTab = savedInstanceState?.getString("tab")
+        nameWanted = intent.getBooleanExtra(EXTRA_FROM_LINK, false)
         val name = intent.getStringExtra(EXTRA_NAME) ?: ""
         title = name
 
@@ -75,6 +91,8 @@ class ChannelActivity : ThemedActivity() {
         feed = FeedView(this)
         feed.titleOnlyFilters = !isPlaylist // on a channel's own page its channel block / name rules would hide everything
         root.addView(top)
+        subscribe = subscribeButton(this)
+        placeSubscribe(root)
         uploadsLabel = text(this, 16f, medium = true).apply {
             setText(R.string.uploads)
             setPadding(edgeMargin, dp(context, 4), edgeMargin, dp(context, 4))
@@ -115,12 +133,21 @@ class ChannelActivity : ThemedActivity() {
     private fun findChannel() {
         val video = intent.getStringExtra(EXTRA_VIDEO_ID)
         val key = intent.getStringExtra(EXTRA_RELOAD_KEY)
+        val link = intent.getStringExtra(EXTRA_LINK)
         val failed = { e: Throwable -> feed.showError(if (e is TimeoutException) null else e.message) { load() } }
+        if (link != null) {
+            action = Repo.channelAt(link).subscribe({ found(it) }, { e ->
+                feed.showError(if (e is NoSuchElementException) getString(R.string.channel_not_found) else null) { load() }
+            })
+            return
+        }
+        val asked = Subscriptions.now()
         if (video != null) action = Repo.channelOf(video).subscribe({ m ->
             val name = m.author?.takeIf { it.isNotBlank() } ?: top.title.text.toString()
             top.title.text = name
             title = name
             showAvatar(m.authorImageUrl, name)
+            if (Repo.isSignedIn()) Subscriptions.learn(m.channelId, m.isSubscribed, asked)
             if (m.channelId.isNullOrEmpty()) feed.showEmpty() else found(m.channelId)
         }, failed)
         else if (key != null) action = Repo.subscribedChannel(key).subscribe({ (videos, id) ->
@@ -132,6 +159,7 @@ class ChannelActivity : ThemedActivity() {
 
     private fun found(id: String) {
         channelId = id
+        subscriptionsChanged()
         share.visibility = if (shareLink() != null) View.VISIBLE else View.GONE
         load()
     }
@@ -140,12 +168,13 @@ class ChannelActivity : ThemedActivity() {
         action?.dispose()
         feed.showLoading()
         if (isPlaylist) {
-            val item = Repo.pendingItem
+            val item = intent.getStringExtra(EXTRA_PLAYLIST_ID)?.let { YouTubeMediaItem().apply { setPlaylistId(it); setChannelId("VL$it") } } ?: Repo.pendingItem
             if (item == null) { feed.showEmpty(); return }
             var got = false
             action = Repo.group(item).subscribe(
                 { g ->
                     got = true; fallbackName(g); feed.showGroups(listOf(g), sections = false)
+                    if (top.title.text.isNullOrBlank()) learnTitle()
                     playlist = g
                     playAll.visibility = if (g.mediaItems.orEmpty().any { PlayQueue.accepts(it) }) View.VISIBLE else View.GONE
                 },
@@ -162,6 +191,12 @@ class ChannelActivity : ThemedActivity() {
         })
     }
 
+    /** A playlist opened from a link comes without its title. */
+    private fun learnTitle() {
+        details?.dispose()
+        details = shareLink()?.let { Repo.playlistTitle(it).subscribe({ t -> top.title.text = t; title = t }, { }) }
+    }
+
     private fun loadUploads(id: String) {
         uploadsLabel.visibility = View.VISIBLE
         var shown = false
@@ -175,6 +210,7 @@ class ChannelActivity : ThemedActivity() {
                     shown = true
                     fallbackName(uploads)
                     feed.showGroups(listOf(uploads), sections = false)
+                    learnChannel(uploads)
                     action?.dispose()
                 }
             }
@@ -186,7 +222,7 @@ class ChannelActivity : ThemedActivity() {
                 shown = true
                 val first = last.firstOrNull { !it.mediaItems.isNullOrEmpty() }
                 fallbackName(first)
-                if (first != null) feed.showGroups(listOf(first), sections = false) else feed.showEmpty()
+                if (first != null) { feed.showGroups(listOf(first), sections = false); learnChannel(first) } else feed.showEmpty()
             }
         })
     }
@@ -208,6 +244,28 @@ class ChannelActivity : ThemedActivity() {
         tabs.visibility = View.VISIBLE
         search.visibility = View.VISIBLE
         tabs.getTabAt(pages.indexOf(first))!!.select()
+    }
+
+    /** A link has no name or picture of the channel, and its page doesn't tell them either: one of its videos does. */
+    private fun learnChannel(shown: MediaGroup) {
+        // Nor does the page tell whether the account subscribes to it.
+        if (!nameWanted && (isPlaylist || !Repo.isSignedIn() || Subscriptions[channelId] != null)) return
+        val video = shown.mediaItems.orEmpty().firstOrNull { !it?.videoId.isNullOrEmpty() }?.videoId ?: return
+        details?.dispose()
+        val asked = Subscriptions.now()
+        details = Repo.channelOf(video).subscribe({ m ->
+            // A video made with another channel can be the other one's.
+            if (m.channelId != channelId) return@subscribe
+            val name = m.author?.takeIf { nameWanted && it.isNotBlank() }
+            if (name != null) {
+                nameWanted = false
+                top.title.text = name
+                title = name
+                showAvatar(m.authorImageUrl, name)
+            }
+            if (Repo.isSignedIn()) Subscriptions.learn(m.channelId, m.isSubscribed, asked)
+            subscriptionsChanged() // the button asks about the channel by its name
+        }, { })
     }
 
     private fun openTab(p: Page) {
@@ -235,6 +293,7 @@ class ChannelActivity : ThemedActivity() {
     private fun showPage(p: Page, g: MediaGroup) {
         p.loaded = true
         p.feed?.showGroups(listOf(g), sections = false)
+        learnChannel(g)
     }
 
     private fun feeds(): List<FeedView> = pages.mapNotNull { it.feed }.ifEmpty { listOf(feed) }
@@ -253,7 +312,7 @@ class ChannelActivity : ThemedActivity() {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig); feeds().forEach { it.updateSpan() }
+        super.onConfigurationChanged(newConfig); placeSubscribe(top.parent as LinearLayout); feeds().forEach { it.updateSpan() }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -266,21 +325,26 @@ class ChannelActivity : ThemedActivity() {
         if (!recreating && filtersSeen != Filters.version) { filtersSeen = Filters.version; feeds().forEach { it.reapplyFilters() } }
     }
 
-    override fun onStart() { super.onStart(); mini.onStart() }
+    override fun onStart() { super.onStart(); mini.onStart(); Subscriptions.addListener(subscriptionsChanged); subscriptionsChanged() }
 
-    override fun onStop() { mini.onStop(); super.onStop() }
+    override fun onStop() { Subscriptions.removeListener(subscriptionsChanged); mini.onStop(); super.onStop() }
 
-    override fun onDestroy() { action?.dispose(); playAllAction?.dispose(); feeds().forEach { it.dispose() }; super.onDestroy() }
+    override fun onDestroy() { action?.dispose(); details?.dispose(); playAllAction?.dispose(); feeds().forEach { it.dispose() }; super.onDestroy() }
 
     companion object {
         private const val MAX_PLAY_ALL = 200
         const val EXTRA_CHANNEL_ID = "channel_id"
-        /** Without EXTRA_CHANNEL_ID: a video of the channel, or the key of a subscription. */
+        /** Without EXTRA_CHANNEL_ID: a video of the channel, the key of a subscription, or its address. */
         const val EXTRA_VIDEO_ID = "video_id"
         const val EXTRA_RELOAD_KEY = "reload_key"
+        const val EXTRA_LINK = "link"
+        /** Opened from a link: the name and picture have to be looked up. */
+        const val EXTRA_FROM_LINK = "from_link"
         const val EXTRA_NAME = "name"
         const val EXTRA_AVATAR = "avatar"
         const val EXTRA_PLAYLIST = "playlist"
+        /** A playlist opened from a link. Without it the page shows Repo.pendingItem. */
+        const val EXTRA_PLAYLIST_ID = "playlist_id"
         const val EXTRA_SHARE_LINK = "share_link"
     }
 }

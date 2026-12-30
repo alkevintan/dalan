@@ -1,6 +1,7 @@
 package com.aktivesolutions.dalan.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,12 +10,17 @@ import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.OrientationEventListener
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
@@ -28,11 +34,17 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.core.content.ContextCompat
+import com.aktivesolutions.dalan.data.Subscriptions
+import com.aktivesolutions.dalan.util.TextLinks
+import com.aktivesolutions.dalan.util.YouTubeLink
+import com.google.android.exoplayer2.video.VideoListener
 import com.google.android.material.R as MR
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.slider.LabelFormatter
 import com.google.android.material.slider.Slider
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Filters
@@ -47,8 +59,13 @@ import com.google.android.exoplayer2.C
 import com.google.android.exoplayer2.Player
 import com.google.android.exoplayer2.ui.AspectRatioFrameLayout
 import com.google.android.exoplayer2.ui.PlayerView
+import com.liskovsoft.mediaserviceinterfaces.data.ChatItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
+import com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle
+import io.reactivex.Observable
+import java.lang.ref.WeakReference
 import java.util.Locale
 
 /**
@@ -88,6 +105,13 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private lateinit var speedBtn: Button
     private lateinit var fullscreenBtn: MaterialButton
     private lateinit var nextBtn: MaterialButton
+    private lateinit var stripAudio: MaterialButton
+    /** The current chapter, in fullscreen. Below the video the info has a row for it. */
+    private lateinit var chapterBtn: MaterialButton
+    private lateinit var gestures: PlayerGestures
+    private lateinit var seekHint: TextView
+    private lateinit var preview: SeekPreview
+    private lateinit var fastHint: TextView
     private lateinit var infoList: RecyclerView
     private lateinit var relatedList: RecyclerView
     private var split = false
@@ -98,6 +122,15 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private var comments: CommentsAdapter? = null
 
     private var fullscreen = true
+    /** The video is higher than it is wide. Keeps its value until the next video's size is known. */
+    private var tall = false
+    /** Fullscreen without turning the screen, for a [tall] video. */
+    private var portraitFull = false
+    /** In the small window that floats over other apps: just the video. */
+    private var inPip = false
+    private var videoW = 0
+    private var videoH = 0
+    private val isFull get() = inPip || if (isLandscape) fullscreen else portraitFull && tall
     /** Landscape was forced by the fullscreen button from portrait (lock kept until the device is physically landscape). */
     private var forcedLandscape = false
     private var resumed = false
@@ -132,6 +165,20 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) = updatePlayState()
     }
 
+    private val videoListener = object : VideoListener {
+        override fun onVideoSizeChanged(width: Int, height: Int, unappliedRotationDegrees: Int, pixelWidthHeightRatio: Float) = onVideoSize(width, height)
+    }
+
+    internal fun onVideoSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        videoW = width; videoH = height
+        updatePip()
+        val was = isFull
+        tall = height > width
+        if (!tall) portraitFull = false
+        if (was != isFull) applyLayout()
+    }
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val s = (binder as PlaybackService.LocalBinder).service
@@ -139,6 +186,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             val c = s.controller
             controller = c
             attach(s)
+            s.addStateObserver(sessionChanged)
             // Only show video while visible: a connect that completes after onStop must not re-enable it.
             c.setVideoEnabled(started)
             updatePlayState()
@@ -146,6 +194,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             pendingIntent?.let { if (!(restored && c.videoId != null)) handleIntent(it) }
             pendingIntent = null
             c.metadata?.let { showMetadata(it) }
+            // Nothing announces these when the video already plays in another player's small window.
+            updateAudio(); updatePreview()
             if (c.metadata == null && (c.metadataFailed || c.formatInfo != null)) panel.failed()
             c.lastError?.let { onError(it, true) }
         }
@@ -155,14 +205,25 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         }
     }
 
+    private val sessionChanged: () -> Unit = { if (service?.closed == true) onSessionClosed() }
+
+    /** Closed from the notification or the bar in the app: a small window has nothing left to show. */
+    internal fun onSessionClosed() { if (inPip) finishAndRemoveTask() }
+
     /** (Re-)attaches this activity to the service's player. Another PlayerActivity may have taken it over. */
     private fun attach(s: PlaybackService) {
         val c = s.controller
+        // The video was tapped in the app while an older player still shows it in the small window.
+        shown?.get()?.let { if (it !== this && it.inPip) it.finish() }
+        shown = WeakReference(this)
         c.listener = this
         if (playerView.player !== s.player) playerView.player = null
         playerView.player = s.player
         s.player.removeListener(playerListener)
         s.player.addListener(playerListener)
+        s.player.removeVideoListener(videoListener)
+        s.player.addVideoListener(videoListener)
+        s.player.videoFormat?.let { onVideoSize(it.width, it.height) }
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -174,6 +235,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         restored = savedInstanceState != null
         fullscreen = savedInstanceState?.getBoolean("fullscreen", true) ?: true
         forcedLandscape = savedInstanceState?.getBoolean("forcedLandscape", false) ?: false
+        portraitFull = savedInstanceState?.getBoolean("portraitFull", false) ?: false
+        tall = portraitFull
         if (forcedLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         buildUi()
         applyLayout()
@@ -187,6 +250,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         super.onSaveInstanceState(outState)
         outState.putBoolean("fullscreen", fullscreen)
         outState.putBoolean("forcedLandscape", forcedLandscape)
+        outState.putBoolean("portraitFull", isFull && !isLandscape)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -201,7 +265,6 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         val parsed = when {
             extraId != null -> com.aktivesolutions.dalan.util.ParsedVideo(extraId, intent.getIntExtra(EXTRA_START_SECONDS, 0))
             intent.action == Intent.ACTION_VIEW -> VideoUrlParser.parse(intent.dataString)
-            intent.action == Intent.ACTION_SEND -> VideoUrlParser.parseFromText(intent.getStringExtra(Intent.EXTRA_TEXT))
             else -> null
         }
         if (parsed != null) {
@@ -222,14 +285,63 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     override fun onResume() {
         super.onResume()
         resumed = true
+        goingOn = false
+        leftPip = false
         updateOrientationListener()
         if (filtersSeen != Filters.version) { filtersSeen = Filters.version; panel.refilter() }
     }
 
     override fun onPause() {
         resumed = false
+        gestures.release()
+        controller?.savePosition() // the screen below is shown before onStop
         updateOrientationListener()
         super.onPause()
+    }
+
+    // ------------------------------------------------------------------ picture-in-picture
+
+    private var goingOn = false // to another screen, or to what an app was asked for: that isn't leaving
+
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        goingOn = true
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val c = controller ?: return
+        aboveOther = !isTaskRoot
+        if (Build.VERSION.SDK_INT < 26 || goingOn || inPip || !c.settings.pip || !PipUi.isSupported(this)) return
+        val p = c.player
+        if (!p.playWhenReady || p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_IDLE || c.lastError != null) return
+        val from = Rect().takeIf { playerFrame.getGlobalVisibleRect(it) }
+        PipUi.enter(this, PipUi.params(this, videoW, videoH, true, c.canSkip, from))
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        leftPip = !inPip
+        if (inPip) Sheets.dismissOpen()
+        else if (!started) { finishAndRemoveTask(); return } // stopped before: closed, not expanded
+        setControlsVisible(!inPip)
+        for (v in listOf(seekHint, fastHint)) v.visibility = View.GONE
+        applyLayout()
+        updatePip()
+    }
+
+    /** The small window has gone. Android says so before or after it stops a player whose window was closed. */
+    private var leftPip = false
+
+    /** Before the small window: Back went to another screen of the app. */
+    private var aboveOther = false
+
+    /** Brings the buttons of the small window up to date. */
+    private fun updatePip() {
+        if (!inPip || Build.VERSION.SDK_INT < 26) return
+        val c = controller ?: return
+        setPictureInPictureParams(PipUi.params(this, videoW, videoH, c.player.playWhenReady && c.player.playbackState != Player.STATE_ENDED, c.canSkip, null))
     }
 
     override fun onStart() {
@@ -241,19 +353,26 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         handler.post(ticker)
         Filters.addListener(filtersChanged)
         PlayQueue.addListener(queueChanged)
+        Subscriptions.addListener(subscriptionsChanged)
         queueChanged()
+        updateChat()
     }
 
     // A background change (AI slop list loaded, a related channel turned out to be listed): re-filter now.
     private val filtersChanged: () -> Unit = { filtersSeen = Filters.version; panel.refilter() }
+
+    private val subscriptionsChanged: () -> Unit = { infoAdapter.notifyItemChanged(0) }
 
     private val queueChanged: () -> Unit = { infoAdapter.notifyItemChanged(0); updateNextButton() }
 
     override fun onStop() {
         Filters.removeListener(filtersChanged)
         PlayQueue.removeListener(queueChanged)
+        Subscriptions.removeListener(subscriptionsChanged)
         started = false
         visibleCount--
+        chat?.stop()
+        preview.trim()
         handler.removeCallbacks(ticker)
         setKeepScreenOn(false)
         val c = controller
@@ -262,14 +381,21 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         if (c != null && visibleCount <= 0 && !isChangingConfigurations) c.setVideoEnabled(false)
         c?.savePosition()
         super.onStop()
+        // The window was closed. Whether the sound goes on is up to the background play setting (AppVisibility).
+        if (leftPip && !isChangingConfigurations) finishAndRemoveTask()
     }
 
     override fun onDestroy() {
         orientationListener.disable()
         comments?.dispose()
+        chat?.stop()
+        preview.clear()
+        if (shown?.get() === this) shown = null
         handler.removeCallbacksAndMessages(null)
         controller?.let { if (it.listener === this) it.listener = null }
-        service?.player?.removeListener(playerListener)
+        service?.removeStateObserver(sessionChanged)
+        controller?.player?.removeListener(playerListener)
+        controller?.player?.removeVideoListener(videoListener)
         playerView.player = null
         if (bound) { unbindService(connection); bound = false }
         super.onDestroy()
@@ -286,7 +412,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         setTheme(Themes.themeRes(Themes.isDark(this), true))
         infoList.setBackgroundColor(themeColor(R.attr.dalanBg))
         relatedList.setBackgroundColor(themeColor(MR.attr.colorSurfaceContainerLow))
-        infoList.adapter = comments ?: infoAdapter // a new adapter attach recycles the holders, so they are rebuilt with the new colours
+        infoList.adapter = comments ?: chat ?: infoAdapter // a new adapter attach recycles the holders, so they are rebuilt with the new colours
         relatedList.adapter = relatedAdapter
         infoList.recycledViewPool.clear(); relatedList.recycledViewPool.clear()
         return true
@@ -309,6 +435,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         playerFrame.addView(playerView, FrameLayout.LayoutParams(-1, -1))
         // PlayerView ignores touches when useController=false, so the frame (its parent) handles taps.
         playerFrame.setOnClickListener { toggleControls() }
+        gestures = PlayerGestures(playerFrame, { seek.hasDuration && controller?.lastError == null }, ::tapSeek, ::holdFast)
 
         spinner = inflate(dark, R.layout.loading_contained, playerFrame)
         spinner.contentDescription = getString(R.string.buffering)
@@ -328,6 +455,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         titleStrip.addView(iconButton(dark, R.drawable.ic_arrow_back, R.string.back, Color.WHITE) { finish() }, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
         stripTitle = text(this, 18f, Color.WHITE).apply { oneLine() }
         titleStrip.addView(stripTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(this@PlayerActivity, 8) })
+        stripAudio = control(R.drawable.ic_language, R.string.audio_language) { showAudioDialog() }.apply { visibility = View.GONE }
+        titleStrip.addView(stripAudio, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
         stripSleep = label("") { showSleepDialog() }.apply { setIconResource(R.drawable.ic_sleep); iconSize = dp(context, 24); setPadding(dp(context, 12), 0, dp(context, 12), 0) }
         titleStrip.addView(stripSleep, LinearLayout.LayoutParams(-2, dp(this, 48)))
         titleStrip.addView(control(R.drawable.ic_share, R.string.share) { share() }, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
@@ -383,19 +512,30 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         buttons.addView(ccBtn, LinearLayout.LayoutParams(box, dp(this, 48)).apply { leftMargin = gap })
         buttons.addView(speedBtn, LinearLayout.LayoutParams(-2, dp(this, 48)).apply { leftMargin = gap })
         buttons.addView(fullscreenBtn, LinearLayout.LayoutParams(box, dp(this, 48)).apply { leftMargin = gap })
+        chapterBtn = label("") { showChapters() }.apply { setIconResource(R.drawable.ic_chapters); iconSize = dp(context, 20); iconTint = ColorStateList.valueOf(Color.WHITE); iconPadding = dp(context, 8); setPadding(dp(context, 8), 0, dp(context, 12), 0); visibility = View.GONE }
+        controls.addView(chapterBtn, LinearLayout.LayoutParams(-2, dp(this, 48)))
+        seek.labelFor = { ms -> chapterAt(ms)?.title?.let { if (it.length > 30) it.take(29) + "…" else it } }
         controls.addView(seekRow, LinearLayout.LayoutParams(-1, -2)); controls.addView(buttons, LinearLayout.LayoutParams(-1, -2))
         playerFrame.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        preview = SeekPreview(this)
+        playerFrame.addView(preview, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.LEFT))
+        seekHint = hint()
+        playerFrame.addView(seekHint)
+        fastHint = hint().apply { setText(R.string.fast_hint) }
+        playerFrame.addView(fastHint, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(this@PlayerActivity, 16) })
 
         seek.addOnChangeListener { _, value, fromUser ->
             if (fromUser) positionText.text = clock(value.toLong())
+            if (dragging) showPreview(value.toLong())
             // Accessibility actions change the value without a touch: there is no release to wait for.
-            if (fromUser && !dragging) service?.player?.seekTo(value.toLong())
+            if (fromUser && !dragging) controller?.seekTo(value.toLong())
         }
         seek.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(s: Slider) { dragging = true; handler.removeCallbacks(hideControls) }
+            override fun onStartTrackingTouch(s: Slider) { dragging = true; handler.removeCallbacks(hideControls); if (seek.hasDuration) showPreview(s.value.toLong()) }
             override fun onStopTrackingTouch(s: Slider) {
                 dragging = false
-                if (seek.hasDuration) service?.player?.seekTo(s.value.toLong())
+                preview.hide()
+                if (seek.hasDuration) controller?.seekTo(s.value.toLong())
                 scheduleHide()
             }
         })
@@ -450,7 +590,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private fun applyLayout() {
         val cfg = resources.configuration
         val w = dp(this, cfg.screenWidthDp)
-        val full = isLandscape && fullscreen
+        val full = isFull
         split = isLandscape && !full
         if (full) {
             mainColumn.layoutParams = LinearLayout.LayoutParams(-1, -1)
@@ -466,7 +606,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             (infoList.layoutManager as GridLayoutManager).apply {
                 spanCount = cols
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                    override fun getSpanSize(position: Int) = if (comments == null && infoAdapter.getItemViewType(position) == TYPE_VIDEO) 1 else cols
+                    override fun getSpanSize(position: Int) = if (comments == null && chat == null && infoAdapter.getItemViewType(position) == TYPE_VIDEO) 1 else cols
                 }
             }
             infoList.setPadding(edgeMargin - dp(this, 8), 0, edgeMargin - dp(this, 8), dp(this, 8))
@@ -475,15 +615,19 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         infoList.visibility = if (full) View.GONE else View.VISIBLE
         relatedList.visibility = if (split) View.VISIBLE else View.GONE
         titleStrip.visibility = if (full && controlsVisible) View.VISIBLE else View.GONE
+        chapterBtn.visibility = if (full && panel.chapters.isNotEmpty()) View.VISIBLE else View.GONE
         val side = dp(this, if (full) 16 else 8)
         controls.setPadding(side, dp(this, 4), side, dp(this, 8))
         // In a small player the bar covers the middle: centre the spinner and errors in what is left above it.
         val frameH = if (full) dp(this, cfg.screenHeightDp) else playerFrame.layoutParams.height
         val small = frameH < dp(this, 300)
         for (v in listOf(spinner, statusBox)) v.layoutParams = (v.layoutParams as FrameLayout.LayoutParams).apply { bottomMargin = if (small) dp(this@PlayerActivity, 112) / 2 else 0 }
+        hintLift = if (small) dp(this, 56) else 0
+        fastHint.layoutParams = (fastHint.layoutParams as FrameLayout.LayoutParams).apply { topMargin = dp(this@PlayerActivity, if (full) 64 else 16) } // below the title
         statusIcon.visibility = if (small) View.GONE else View.VISIBLE
         statusText.maxLines = if (small) 2 else 6
         applyImmersive(full)
+        updateChat()
         panel.changed()
         fullscreenBtn.setIconResource(if (full) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
         fullscreenBtn.contentDescription = getString(if (full) R.string.cd_exit_fullscreen else R.string.cd_fullscreen)
@@ -522,7 +666,10 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     private fun toggleFullscreen() {
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        if (!landscape) {
+        if (!landscape && tall) {
+            portraitFull = !portraitFull // it fits the screen as it is
+            applyLayout()
+        } else if (!landscape) {
             fullscreen = true
             forcedLandscape = true
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -542,27 +689,159 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     private fun toggleControls() = setControlsVisible(!controlsVisible)
 
-    private fun setControlsVisible(v: Boolean) {
+    private fun setControlsVisible(on: Boolean) {
+        val v = on && !inPip
         controlsVisible = v
         controls.visibility = if (v) View.VISIBLE else View.GONE
-        titleStrip.visibility = if (v && isLandscape && fullscreen) View.VISIBLE else View.GONE
+        titleStrip.visibility = if (v && isFull) View.VISIBLE else View.GONE
         handler.removeCallbacks(hideControls)
         if (v) scheduleHide()
     }
 
     private fun scheduleHide() {
         handler.removeCallbacks(hideControls)
-        if (service?.player?.playWhenReady == true) handler.postDelayed(hideControls, 3500)
+        if (controller?.player?.playWhenReady == true) handler.postDelayed(hideControls, 3500)
     }
 
     private fun togglePlay() { controller?.togglePlay() }
 
     private fun seekBy(deltaMs: Long) {
-        val p = service?.player ?: return
+        val p = controller?.player ?: return
         val dur = p.duration
         var t = p.currentPosition + deltaMs
         if (dur != C.TIME_UNSET) t = t.coerceAtMost(dur)
         p.seekTo(t.coerceAtLeast(0))
+    }
+
+    // ------------------------------------------------------------------ gestures
+
+    /** A short message over the video. */
+    private fun hint() = text(this, 16f, Color.WHITE, medium = true).apply {
+        background = GradientDrawable().apply { cornerRadius = dp(context, 20).toFloat(); setColor(0xB3000000.toInt()) }
+        setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 8))
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private var hintLift = 0 // keeps it above the controls in a small player
+    private var tapped = 0 // seconds the running series of taps has moved, negative for back
+    private val endTaps = Runnable { tapped = 0; seekHint.visibility = View.GONE }
+
+    private fun tapSeek(direction: Int) {
+        if (tapped * direction < 0) tapped = 0
+        tapped += 10 * direction
+        seekBy(direction * 10_000L)
+        updateProgress()
+        seekHint.text = getString(if (direction < 0) R.string.seek_back_hint else R.string.seek_forward_hint, Math.abs(tapped))
+        val side = (if (direction < 0) Gravity.LEFT else Gravity.RIGHT) or Gravity.CENTER_VERTICAL
+        seekHint.layoutParams = FrameLayout.LayoutParams(-2, -2, side).apply { leftMargin = playerFrame.width / 10; rightMargin = leftMargin; bottomMargin = hintLift }
+        seekHint.visibility = View.VISIBLE
+        handler.removeCallbacks(endTaps)
+        handler.postDelayed(endTaps, PlayerGestures.MORE_MS)
+        if (controlsVisible) scheduleHide()
+    }
+
+    private fun holdFast(on: Boolean): Boolean {
+        val done = controller?.fastForward(on) == true
+        fastHint.visibility = if (on && done) View.VISIBLE else View.GONE
+        if (on && done) playerFrame.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        return done
+    }
+
+    // ------------------------------------------------------------------ seek preview
+
+    private var previewFor: MediaItemFormatInfo? = null
+
+    /** The frames come with the streams. Without them the seek bar shows its own bubble with the time. */
+    private fun updatePreview() {
+        val f = controller?.formatInfo
+        if (f === previewFor) return
+        previewFor = f
+        val story = if (f == null || f.isLive) null else try { f.createStoryboard() } catch (e: RuntimeException) { null } // an unknown format
+        preview.set(story, (f?.lengthSeconds?.toLongOrNull() ?: 0) * 1000)
+        seek.labelBehavior = if (preview.isReady) LabelFormatter.LABEL_GONE else LabelFormatter.LABEL_FLOATING
+    }
+
+    private fun showPreview(ms: Long) {
+        if (!preview.isReady) return
+        val edge = dp(this, 8)
+        val bar = controls.height - if (chapterBtn.visibility == View.VISIBLE) chapterBtn.height else 0
+        val lp = preview.layoutParams as FrameLayout.LayoutParams
+        preview.show(ms, clock(ms) + seek.labelFor(ms)?.let { " · $it" }.orEmpty(), playerFrame.height - bar - dp(this, 32))
+        preview.measure(View.MeasureSpec.makeMeasureSpec(playerFrame.width - 2 * edge, View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
+        val x = (seek.parent as View).left + seek.left + seek.thumbX()
+        lp.leftMargin = (x - preview.measuredWidth / 2).toInt().coerceIn(edge, (playerFrame.width - preview.measuredWidth - edge).coerceAtLeast(edge))
+        lp.bottomMargin = bar
+        preview.layoutParams = lp
+    }
+
+    // ------------------------------------------------------------------ chapters
+
+    private fun chapterAt(ms: Long) = panel.chapters.lastOrNull { it.startMs <= ms }
+
+    private var chapterShown: String? = null
+
+    /** Names the chapter that plays. */
+    private fun updateChapter() {
+        val name = chapterAt(controller?.player?.currentPosition ?: 0)?.title.orEmpty()
+        if (name == chapterShown) return
+        chapterShown = name
+        chapterBtn.text = name
+        chapterBtn.contentDescription = "${getString(R.string.chapters)}, $name"
+        (infoList.findViewHolderForAdapterPosition(0) as? HeaderHolder)?.chapterName?.text = name
+    }
+
+    private fun showChapters() {
+        val all = panel.chapters
+        val now = controller?.player?.currentPosition ?: 0
+        Sheets.choose(this, R.string.chapters, all.map { "${clock(it.startMs)}  ${it.title}" }, all.indexOfLast { it.startMs <= now }, forThisVideo { seekToMs(all[it].startMs) })
+    }
+
+    /** Goes to a time picked from the chapters, the description or a comment. */
+    private fun seekToMs(ms: Long) {
+        controller?.seekTo(ms)
+        updateProgress()
+    }
+
+    /** A choice made after the next video has started was meant for the last one. */
+    private fun forThisVideo(onPick: (Int) -> Unit): (Int) -> Unit {
+        val id = controller?.videoId
+        return { if (id == controller?.videoId) onPick(it) }
+    }
+
+    // ------------------------------------------------------------------ links in texts
+
+    /** The length of the video, 0 while it isn't known and for live streams. */
+    private fun lengthSec(): Int {
+        val f = controller?.formatInfo
+        if (f?.isLive == true) return 0
+        f?.lengthSeconds?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+        return controller?.player?.duration?.takeIf { it != C.TIME_UNSET && it > 0 }?.let { (it / 1000).toInt() } ?: 0
+    }
+
+    private fun withLinks(text: String): CharSequence = linkText(text, linkLength, themeColor(androidx.appcompat.R.attr.colorPrimary), ::followLink)
+
+    /** The length the links were made for. */
+    private var linkLength = 0
+
+    private fun updateLinks() {
+        val sec = lengthSec()
+        if (sec == linkLength) return
+        linkLength = sec
+        if (comments == null) infoAdapter.notifyItemChanged(0) else comments?.notifyDataSetChanged()
+    }
+
+    private fun followLink(t: TextLinks.Target) {
+        if (t is TextLinks.Target.Time) { seekToMs(t.seconds * 1000L); return }
+        val url = (t as TextLinks.Target.Web).url
+        val link = VideoUrlParser.parseLink(url)
+        val here = (link as? YouTubeLink.Video)?.video?.takeIf { it.videoId == controller?.videoId }
+        when {
+            here != null -> if (here.startSeconds > 0) seekToMs(here.startSeconds * 1000L)
+            link != null -> Nav.openLink(this, link)
+            else -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                catch (e: ActivityNotFoundException) { goingOn = false; Toast.makeText(this, R.string.no_browser, Toast.LENGTH_SHORT).show() }
+        }
     }
 
     private var keepOnApplied = false
@@ -576,25 +855,26 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     /** Window-level keep-awake: stays on through IDLE/loading gaps while playWhenReady; off when paused, ended or errored. */
     private fun updateKeepScreenOn() {
-        val p = service?.player
+        val p = controller?.player
         setKeepScreenOn(p != null && p.playWhenReady && controller?.lastError == null &&
             p.playbackState != Player.STATE_ENDED)
     }
 
     private fun updatePlayState() {
         updateKeepScreenOn()
-        val p = service?.player ?: return
+        val p = controller?.player ?: return
         val playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE
         playPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         spinner.visibility = if (p.playbackState == Player.STATE_BUFFERING ||
             (p.playbackState == Player.STATE_IDLE && controller?.lastError == null && controller?.videoId != null)) View.VISIBLE else View.GONE
-        if (playing) scheduleHide() else { handler.removeCallbacks(hideControls); if (!controlsVisible) setControlsVisible(true) }
+        if (playing) scheduleHide() else { handler.removeCallbacks(hideControls); if (!controlsVisible && !inPip) setControlsVisible(true) }
         speedBtn.text = String.format(Locale.US, "%s×", trimSpeed(controller?.speed ?: 1f))
         updateQualityLabel()
         updateNextButton()
+        updatePip()
     }
 
-    private fun updateNextButton() { nextBtn.visibility = if (controller?.canSkip == true) View.VISIBLE else View.GONE }
+    private fun updateNextButton() { nextBtn.visibility = if (controller?.canSkip == true) View.VISIBLE else View.GONE; updatePip() }
 
     private fun updateQualityLabel() {
         val c = controller ?: return
@@ -607,13 +887,15 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     }
 
     private fun updateProgress() {
-        val p = service?.player ?: return
+        val p = controller?.player ?: return
         if (dragging) return
         val dur = p.duration
         val known = dur != C.TIME_UNSET && dur > 0
         seek.setTimes(p.currentPosition.coerceAtLeast(0), p.bufferedPosition, if (known) dur else 0)
         positionText.text = clock(p.currentPosition)
         durationText.text = if (known) clock(dur) else ""
+        updateChapter()
+        updateLinks()
     }
 
     private fun clock(ms: Long) = formatDuration(ms).ifEmpty { "0:00" }
@@ -648,12 +930,37 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         if (tracks.isEmpty()) { Toast.makeText(this, R.string.no_captions, Toast.LENGTH_SHORT).show(); return }
         val labels = ArrayList<String>().apply {
             add(getString(R.string.captions_off))
-            tracks.forEach { add((it.name ?: it.languageCode ?: "?") + if (it.type == "asr") " (auto)" else "") }
+            tracks.forEach { add(captionName(it)) }
         }
-        val checked = c.chosenCaption?.let { cc -> tracks.indexOfFirst { it.vssId == cc.vssId } + 1 } ?: 0
-        Sheets.choose(this, R.string.captions, labels, checked.coerceAtLeast(0)) { which ->
+        // A translated track has the vssId of the track it is made from.
+        val checked = c.chosenCaption?.let { cc -> tracks.indexOfFirst { it.vssId == cc.vssId && it.languageCode == cc.languageCode && it.name == cc.name } + 1 } ?: 0
+        Sheets.choose(this, R.string.captions, labels, checked.coerceAtLeast(0), forThisVideo { which ->
             c.setCaption(if (which == 0) null else tracks[which - 1]); updateQualityLabel()
-        }
+        })
+    }
+
+    /** The library marks automatic captions and translations alike, with a star. */
+    private fun captionName(s: MediaSubtitle): String {
+        val name = s.name?.removeSuffix("*") ?: s.languageCode ?: "?"
+        return if (s.baseUrl?.contains("&tlang=") == true) getString(R.string.caption_translated, name) else if (s.type == "asr") getString(R.string.caption_auto, name) else name
+    }
+
+    private fun showAudioDialog() {
+        val c = controller ?: return
+        val all = c.audioLanguages()
+        if (all.isEmpty()) return
+        Sheets.choose(this, R.string.audio_language, all.map { audioName(this, it) }, all.indexOf(c.currentAudio())) { c.setAudio(all[it]) }
+    }
+
+    private var audioShown: List<String>? = null
+
+    private fun updateAudio() {
+        val c = controller
+        val now = c?.audioLanguages().orEmpty() + listOfNotNull(c?.currentAudio())
+        if (now == audioShown) return
+        audioShown = now
+        stripAudio.visibility = if (c?.audioLanguages().isNullOrEmpty()) View.GONE else View.VISIBLE
+        infoAdapter.notifyItemChanged(0)
     }
 
     // ------------------------------------------------------------------ sharing, sleep timer
@@ -746,19 +1053,39 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
     // ------------------------------------------------------------------ comments
 
-    private fun openComments(key: String) = showComments(CommentsAdapter(this, key) { closeComments() })
+    private fun openComments(key: String) = showComments(CommentsAdapter(this, key, links = ::withLinks) { closeComments() })
 
     internal fun showComments(a: CommentsAdapter) {
-        comments?.dispose()
+        closeComments()
         comments = a
         infoList.adapter = a
     }
 
+    // ------------------------------------------------------------------ live chat
+
+    /** Like [comments]. Never both. */
+    private var chat: ChatAdapter? = null
+
+    internal fun showChat(key: String, load: (String) -> Observable<List<ChatItem>> = Repo::liveChat) {
+        closeComments()
+        chat = ChatAdapter(this, key, load, { !infoList.canScrollVertically(-1) }, { infoList.scrollToPosition(0) }) { closeComments() }
+        infoList.itemAnimator = null // messages keep coming: moving them all is too much for a slow device
+        infoList.adapter = chat
+        updateChat()
+    }
+
+    /** Runs only while it can be seen. */
+    private fun updateChat() {
+        val a = chat ?: return
+        if (started && infoList.visibility == View.VISIBLE) a.start() else a.stop()
+    }
+
     /** False if they weren't open. */
     private fun closeComments(): Boolean {
-        val a = comments ?: return false
-        a.dispose()
+        if (comments == null && chat == null) return false
+        comments?.dispose()
         comments = null
+        if (chat != null) { chat?.stop(); chat = null; infoList.itemAnimator = DefaultItemAnimator() }
         infoList.adapter = infoAdapter
         return true
     }
@@ -767,24 +1094,20 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     override fun onBackPressed() {
         // In fullscreen the comments aren't on the screen: Back leaves the player as usual.
         if (infoList.visibility == View.VISIBLE && closeComments()) return
+        if (isFull && !isLandscape) { toggleFullscreen(); return }
+        // Some Android versions give the small window a task of its own, and leave the player there when it is expanded.
+        if (aboveOther && isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
         super.onBackPressed()
     }
 
     // ------------------------------------------------------------------ rating
 
-    /** Sets the rating to [status], or takes it back when it is that already. */
     private fun rate(status: Int) {
-        val id = controller?.videoId ?: return
-        val old = panel.likeStatus
-        val new = if (old == status) MediaItemMetadata.LIKE_STATUS_INDIFFERENT else status
-        panel.likeStatus = new
-        infoAdapter.notifyItemChanged(0)
-        Repo.setLikeStatus(id, old, new).subscribe({ }, {
-            if (!alive()) return@subscribe
-            Toast.makeText(this, R.string.like_failed, Toast.LENGTH_SHORT).show()
-            if (controller?.videoId == id && panel.likeStatus == new) { panel.likeStatus = old; infoAdapter.notifyItemChanged(0) }
-        })
+        val app = applicationContext
+        controller?.rate(status) { Toast.makeText(app, R.string.like_failed, Toast.LENGTH_SHORT).show() }
     }
+
+    override fun onRatingChanged() = infoAdapter.notifyItemChanged(0)
 
     override fun onError(message: String, retryable: Boolean) {
         statusText.text = message
@@ -801,7 +1124,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         updateKeepScreenOn()
     }
 
-    override fun onTracksChanged() = updateQualityLabel()
+    override fun onTracksChanged() { updateQualityLabel(); updateAudio(); updatePreview() }
 
     override fun onMetadataFailed() = panel.failed()
 
@@ -811,6 +1134,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private class Hint(val videoId: String, val title: String?, val author: String?)
     private var hint: Hint? = null
 
+    private class Chapter(val startMs: Long, val title: String)
+
     /** The data behind the info and related lists. */
     private inner class Panel {
         var meta: MediaItemMetadata? = null
@@ -819,12 +1144,21 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             private set
         private val dismissed = ArrayList<MediaItem>()
         var descExpanded = false
-        /** MediaItemMetadata.LIKE_STATUS_*: what YouTube said, then what the user picks. */
-        var likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
 
         val title get() = meta?.title ?: controller?.formatInfo?.title ?: hint?.title ?: ""
         val author get() = meta?.author ?: controller?.formatInfo?.author ?: hint?.author ?: ""
+        var chapters: List<Chapter> = emptyList()
+            private set
+
         val channelId get() = meta?.channelId ?: controller?.formatInfo?.channelId
+
+        private fun setChapters(l: List<Chapter>) {
+            chapters = l
+            seek.marks = l.map { it.startMs }
+            chapterBtn.visibility = if (isFull && l.isNotEmpty()) View.VISIBLE else View.GONE
+            chapterShown = null
+            updateChapter()
+        }
 
         fun changed() {
             stripTitle.text = title
@@ -835,7 +1169,9 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             if (hint?.videoId != videoId) hint = rawRelated.firstOrNull { it.videoId == videoId }?.let { Hint(videoId, it.title, it.author) }
                 ?: PlayQueue.find(videoId)?.let { Hint(videoId, it.title, it.author) }
             closeComments()
-            likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
+            setChapters(emptyList())
+            updateAudio()
+            updatePreview()
             meta = null; rawRelated = emptyList(); related = emptyList(); dismissed.clear(); descExpanded = false
             changed()
         }
@@ -845,7 +1181,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
 
         fun setMetadata(m: MediaItemMetadata) {
             meta = m
-            likeStatus = m.likeStatus
+            setChapters(m.chapters.orEmpty().mapNotNull { c -> c?.title?.trim()?.takeIf { it.isNotEmpty() }?.let { Chapter(c.startTimeMs, it) } }.distinctBy { it.startMs }.sortedBy { it.startMs })
             rawRelated = m.suggestions.orEmpty().flatMap { it.mediaItems.orEmpty() }.filter { !it.videoId.isNullOrEmpty() }
             refilter()
         }
@@ -893,7 +1229,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         }
 
         // The header can come back from the list's cache without being bound again.
-        override fun onViewAttachedToWindow(h: RecyclerView.ViewHolder) { if (h is HeaderHolder) bindSleep(h) }
+        override fun onViewAttachedToWindow(h: RecyclerView.ViewHolder) { if (h is HeaderHolder) { bindSleep(h); h.chapterName.text = chapterShown } }
 
         override fun onViewRecycled(h: RecyclerView.ViewHolder) { if (h is CardHolder) ImageLoader.cancel(h.thumb) }
 
@@ -906,6 +1242,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             val clickable = !panel.channelId.isNullOrEmpty()
             h.channel.isEnabled = clickable
             h.chevron.visibility = if (clickable) View.VISIBLE else View.INVISIBLE
+            bindSubscribe(h.subscribe, panel.channelId, author)
             val face = "$author|${m?.authorImageUrl}"
             if (h.face != face) {
                 h.face = face
@@ -924,7 +1261,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             h.stats.text = listOfNotNull(m?.viewCount?.takeIf { it.isNotBlank() }, m?.publishedDate?.takeIf { it.isNotBlank() }).joinToString(" · ")
             h.stats.visibility = if (h.stats.text.isEmpty()) View.GONE else View.VISIBLE
             val desc = m?.description ?: controller?.formatInfo?.description ?: ""
-            h.desc.text = desc
+            h.desc.text = withLinks(desc)
             h.desc.visibility = if (desc.isBlank()) View.GONE else View.VISIBLE
             h.desc.maxLines = if (panel.descExpanded) Int.MAX_VALUE else 3
             h.more.text = getString(if (panel.descExpanded) R.string.show_less else R.string.show_more)
@@ -939,8 +1276,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             h.share.setOnClickListener { share() }
             h.sleep.setOnClickListener { showSleepDialog() }
             bindSleep(h)
-            val liked = panel.likeStatus == MediaItemMetadata.LIKE_STATUS_LIKE
-            val disliked = panel.likeStatus == MediaItemMetadata.LIKE_STATUS_DISLIKE
+            val liked = controller?.likeStatus == MediaItemMetadata.LIKE_STATUS_LIKE
+            val disliked = controller?.likeStatus == MediaItemMetadata.LIKE_STATUS_DISLIKE
             h.like.text = m?.likeCount?.takeIf { it.isNotBlank() } ?: getString(R.string.like)
             h.like.contentDescription = getString(R.string.like)
             h.like.setIconResource(if (liked) R.drawable.ic_thumb_up_on else R.drawable.ic_thumb_up)
@@ -951,6 +1288,18 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             h.dislike.setOnClickListener { rate(MediaItemMetadata.LIKE_STATUS_DISLIKE) }
             h.save.setOnClickListener { controller?.videoId?.let { PlaylistUi.save(this@PlayerActivity, it) } }
 
+            val c = controller
+            h.audio.visibility = if (c?.audioLanguages().isNullOrEmpty()) View.GONE else View.VISIBLE
+            h.audio.text = c?.currentAudio()?.let { audioName(this@PlayerActivity, it) } ?: getString(R.string.audio_language)
+            h.audio.contentDescription = "${getString(R.string.audio_language)}, ${h.audio.text}"
+            h.audio.setOnClickListener { showAudioDialog() }
+            h.chapters.visibility = if (panel.chapters.isEmpty()) View.GONE else View.VISIBLE
+            h.chapterName.text = chapterAt(controller?.player?.currentPosition ?: 0)?.title
+            h.chapters.setOnClickListener { showChapters() }
+
+            val chatKey = m?.liveChatKey
+            h.chat.visibility = if (chatKey.isNullOrEmpty()) View.GONE else View.VISIBLE
+            h.chat.setOnClickListener { chatKey?.let { showChat(it) } }
             val key = m?.commentsKey
             h.comments.visibility = if (key.isNullOrEmpty()) View.GONE else View.VISIBLE
             h.comments.setOnClickListener { key?.let { openComments(it) } }
@@ -974,9 +1323,14 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             val name = text(c, 16f, medium = true).apply { oneLine() }
             val chevron = ImageView(c).apply { setImageDrawable(glyph(R.drawable.ic_chevron_right, secondary)) }
             channel.addView(avatarBox, LinearLayout.LayoutParams(dp(c, 40), dp(c, 40)))
-            channel.addView(name, LinearLayout.LayoutParams(-2, -2, 0f).apply { leftMargin = dp(c, 12); rightMargin = dp(c, 12) })
-            channel.addView(chevron, LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)))
-            val desc = text(c, 14f).apply { setLineSpacing(dp(c, 3).toFloat(), 1f); ellipsize = android.text.TextUtils.TruncateAt.END }
+            // The name gives way to the button when there is little room.
+            val who = row(c)
+            who.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+            who.addView(chevron, LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)).apply { leftMargin = dp(c, 4); rightMargin = dp(c, 8) })
+            channel.addView(who, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(c, 12) })
+            val subscribe = subscribeButton(c)
+            channel.addView(subscribe, LinearLayout.LayoutParams(-2, dp(c, 48)))
+            val desc = text(c, 14f).apply { setLineSpacing(dp(c, 3).toFloat(), 1f); ellipsize = android.text.TextUtils.TruncateAt.END; tapLinks() }
             val more = textButton(c, "") {}.apply { setPadding(0, 0, dp(c, 12), 0); minWidth = 0; minimumWidth = 0; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
             box.addView(title)
             box.addView(stats, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(c, 4) })
@@ -991,14 +1345,26 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             val share = tonalButton(c, getString(R.string.share), R.drawable.ic_share) {}
             val sleep = tonalButton(c, getString(R.string.sleep_timer), R.drawable.ic_sleep) {} as MaterialButton
             actions.addView(like, gap()); actions.addView(dislike, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)).apply { rightMargin = dp(c, 8) })
-            actions.addView(share, gap()); actions.addView(sleep, gap()); actions.addView(save, gap())
+            val audio = tonalButton(c, "", R.drawable.ic_language) {} as MaterialButton
+            actions.addView(share, gap()); actions.addView(audio, gap()); actions.addView(sleep, gap()); actions.addView(save, gap())
             val actionsScroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(actions) } // phones can't fit them all
             box.addView(actionsScroll, 3, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(c, 8) }) // above the description
 
-            val comments = panelRow(R.drawable.ic_comment)
-            comments.addView(text(c, 16f, medium = true).apply { setText(R.string.comments) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(c, 16) })
-            comments.addView(ImageView(c).apply { setImageDrawable(glyph(R.drawable.ic_chevron_right, secondary)) }, LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)).apply { rightMargin = dp(c, 12) })
-            box.addView(comments, LinearLayout.LayoutParams(-1, -2))
+            val chapters = panelRow(R.drawable.ic_chapters)
+            val chapterTexts = column(c)
+            val chapterName = text(c, 14f, secondary).apply { oneLine() }
+            chapterTexts.addView(text(c, 16f, medium = true).apply { setText(R.string.chapters) }); chapterTexts.addView(chapterName)
+            chapters.addView(chapterTexts, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(c, 16) })
+            chapters.addView(ImageView(c).apply { setImageDrawable(glyph(R.drawable.ic_chevron_right, secondary)) }, LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)).apply { rightMargin = dp(c, 12) })
+            box.addView(chapters, LinearLayout.LayoutParams(-1, -2))
+
+            fun link(label: Int) = panelRow(R.drawable.ic_comment).also { r ->
+                r.addView(text(c, 16f, medium = true).apply { setText(label) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(c, 16) })
+                r.addView(ImageView(c).apply { setImageDrawable(glyph(R.drawable.ic_chevron_right, secondary)) }, LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)).apply { rightMargin = dp(c, 12) })
+                box.addView(r, LinearLayout.LayoutParams(-1, -2))
+            }
+            val chat = link(R.string.live_chat)
+            val comments = link(R.string.comments)
 
             val queue = panelRow(R.drawable.ic_queue)
             val queueTexts = column(c)
@@ -1009,7 +1375,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
             queue.addView(iconButton(c, R.drawable.ic_skip_next, R.string.play_next_now) { controller?.playNext() }, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
             queue.setOnClickListener { startActivity(Intent(c, QueueActivity::class.java)) }
             box.addView(queue, LinearLayout.LayoutParams(-1, -2))
-            return HeaderViews(box, title, stats, channel, avatarBox, name, chevron, desc, more, like, dislike, share, sleep, save, comments, queue, queueTitle, queueNext)
+            return HeaderViews(box, title, stats, channel, avatarBox, name, chevron, subscribe, desc, more, like, dislike, share, sleep, save, audio, chapters, chapterName, chat, comments, queue, queueTitle, queueNext)
         }
     }
 
@@ -1023,14 +1389,16 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     }
 
     private class HeaderViews(val root: View, val title: TextView, val stats: TextView, val channel: View, val avatarBox: FrameLayout,
-                              val name: TextView, val chevron: View, val desc: TextView, val more: Button,
-                              val like: MaterialButton, val dislike: MaterialButton, val share: View, val sleep: MaterialButton, val save: View, val comments: View,
+                              val name: TextView, val chevron: View, val subscribe: MaterialButton, val desc: TextView, val more: Button,
+                              val like: MaterialButton, val dislike: MaterialButton, val share: View, val sleep: MaterialButton, val save: View, val audio: MaterialButton,
+                              val chapters: View, val chapterName: TextView, val chat: View, val comments: View,
                               val queue: View, val queueTitle: TextView, val queueNext: TextView)
 
     private class HeaderHolder(v: HeaderViews) : RecyclerView.ViewHolder(v.root) {
         val title = v.title; val stats = v.stats; val channel = v.channel; val avatarBox = v.avatarBox
-        val name = v.name; val chevron = v.chevron; val desc = v.desc; val more = v.more
+        val name = v.name; val chevron = v.chevron; val subscribe = v.subscribe; val desc = v.desc; val more = v.more
         val like = v.like; val dislike = v.dislike; val share = v.share; val sleep = v.sleep; val save = v.save; val comments = v.comments
+        val audio = v.audio; val chapters = v.chapters; val chapterName = v.chapterName; val chat = v.chat
         val queue = v.queue; val queueTitle = v.queueTitle; val queueNext = v.queueNext
         var face: String? = null
     }
@@ -1048,5 +1416,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         private const val TYPE_VIDEO = 2
         /** Number of PlayerActivity instances currently started (visible). */
         private var visibleCount = 0
+        /** The one that shows the video. */
+        private var shown: WeakReference<PlayerActivity>? = null
     }
 }

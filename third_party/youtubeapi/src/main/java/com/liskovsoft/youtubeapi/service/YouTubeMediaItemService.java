@@ -176,6 +176,18 @@ public class YouTubeMediaItemService implements MediaItemService {
                 formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam());
     }
 
+    /** DALAN */
+    @Override
+    public void updateHistoryPosition(MediaItemFormatInfo formatInfo, float positionSec) {
+        checkSigned();
+
+        FormatInfoWrapper.syncWithAuthInfoIfNeeded(formatInfo);
+
+        getTrackingService().updateWatchTime(
+                formatInfo.getVideoId(), positionSec, Helpers.parseFloat(formatInfo.getLengthSeconds()), formatInfo.getPlaybackNonce(), formatInfo.getEventId(),
+                formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam());
+    }
+
     @Override
     public Observable<Void> updateHistoryPositionObserve(MediaItem item, float positionSec) {
         return RxHelper.fromRunnable(() -> updateHistoryPosition(item, positionSec));

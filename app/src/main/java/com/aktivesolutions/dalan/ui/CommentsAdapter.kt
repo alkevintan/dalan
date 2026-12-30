@@ -26,6 +26,8 @@ internal class CommentsAdapter(
     private val activity: Activity,
     key: String,
     private val load: (String) -> Observable<CommentGroup> = Repo::comments,
+    /** Adds the links to a comment. */
+    private val links: (String) -> CharSequence = { it },
     private val onClose: () -> Unit,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
@@ -122,13 +124,7 @@ internal class CommentsAdapter(
         val secondary = c.themeColor(R.attr.dalanTextSecondary)
         return when (viewType) {
             TITLE -> {
-                val bar = row(c)
-                bar.setPadding(dp(c, 8), dp(c, 4), 0, dp(c, 4))
-                bar.addView(text(c, 22f).apply {
-                    setText(R.string.comments)
-                    if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-                }, LinearLayout.LayoutParams(0, WRAP, 1f))
-                bar.addView(iconButton(c, R.drawable.ic_close, R.string.comments_close) { onClose() }, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
+                val bar = panelTitle(c, R.string.comments, R.string.comments_close, onClose)
                 bar.layoutParams = full()
                 Plain(bar)
             }
@@ -163,7 +159,7 @@ internal class CommentsAdapter(
                 box.addView(avatar, LinearLayout.LayoutParams(dp(c, 32), dp(c, 32)))
                 val col = column(c)
                 val name = text(c, 12f, secondary).apply { oneLine() }
-                val message = text(c, 14f).apply { setLineSpacing(dp(c, 3).toFloat(), 1f); ellipsize = TextUtils.TruncateAt.END }
+                val message = text(c, 14f).apply { setLineSpacing(dp(c, 3).toFloat(), 1f); ellipsize = TextUtils.TruncateAt.END; tapLinks() }
                 val likes = text(c, 12f, secondary).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     compoundDrawablePadding = dp(c, 4)
@@ -215,7 +211,7 @@ internal class CommentsAdapter(
         h.avatar.removeAllViews()
         h.avatar.addView(avatar(c, t.c.authorPhoto, t.c.authorName, 32))
         h.name.text = listOfNotNull(t.c.authorName, t.c.publishedDate).filter { it.isNotBlank() }.joinToString(" · ")
-        h.message.text = t.c.message
+        h.message.text = links(t.c.message.orEmpty())
         h.message.maxLines = if (t.expanded) Int.MAX_VALUE else COLLAPSED_LINES
         h.likes.text = t.c.likeCount
         h.likes.contentDescription = c.getString(R.string.comments_likes, t.c.likeCount)

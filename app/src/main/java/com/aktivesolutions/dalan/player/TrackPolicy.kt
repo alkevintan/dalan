@@ -193,6 +193,12 @@ object TrackPolicy {
         return Pick(best.group, listOf(best.index))
     }
 
+    /** The languages to choose from: the original first, audio descriptions and automatic dubs last. Empty when there is no choice. */
+    fun audioLanguages(tracks: List<AudioTrack>): List<String> =
+        tracks.filter { it.supported && !it.language.isNullOrBlank() }.distinctBy { it.language }
+            .sortedWith(compareBy({ if (it.isDescriptive) 2 else if (it.isOriginal) 0 else 1 }, { it.language }))
+            .mapNotNull { it.language }.takeIf { it.size > 1 }.orEmpty()
+
     fun is51Audio(t: AudioTrack) = t.itag in SURROUND_ITAGS || t.bitrate > SURROUND_BITRATE || t.channelCount > 2
 
     private fun audioRank(t: AudioTrack): Int {
@@ -203,9 +209,11 @@ object TrackPolicy {
     /**
      * @param systemLanguage English display name of the system language ("German"), used to rank
      *                       dubbed tracks when there is no original/default track.
+     * @param chosen the [AudioTrack.language] the user picked; ignored when the video doesn't have it.
      */
-    fun pickAudio(tracks: List<AudioTrack>, systemLanguage: String? = null): Pick? {
-        val playable = tracks.filter { it.supported }.ifEmpty { tracks }
+    fun pickAudio(tracks: List<AudioTrack>, systemLanguage: String? = null, chosen: String? = null): Pick? {
+        val supported = tracks.filter { it.supported }.ifEmpty { tracks }
+        val playable = if (chosen == null) supported else supported.filter { it.language == chosen }.ifEmpty { supported }
         if (playable.isEmpty()) return null
         // No surround unless nothing else exists.
         val stereo = playable.filter { !is51Audio(it) }.ifEmpty { playable }

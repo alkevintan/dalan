@@ -34,6 +34,12 @@ class ThumbView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
     /** Fill the shape until the picture is there. */
     var placeholder = true
 
+    /** Part of the video that has been watched, 0 to 1: a bar along the bottom. */
+    var watched = 0f
+        set(v) { if (field != v) { field = v; invalidate() } }
+
+    private val track = Paint().apply { color = 0x66FFFFFF }
+    private val bar = Paint().apply { color = context.resources.getColor(R.color.dark_primary) } // over a picture: the same in both themes
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.themeColor(R.attr.dalanThumbBg) }
     private val box = RectF()
@@ -61,6 +67,7 @@ class ThumbView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
         val bmp = (drawable as? BitmapDrawable)?.bitmap
         if (bmp == null || bmp.isRecycled) {
             if (placeholder) canvas.drawRoundRect(box, radius, radius, fill)
+            drawWatched(canvas, radius)
             return
         }
         if (bmp !== shaderFor || shaderW != w || shaderH != h) {
@@ -71,10 +78,29 @@ class ThumbView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
             shaderFor = bmp; shaderW = w; shaderH = h
         }
         canvas.drawRoundRect(box, radius, radius, paint)
+        drawWatched(canvas, radius)
+    }
+
+    /** Draws the whole shape again, clipped to the strip: so the bar follows the rounded corners. */
+    private fun drawWatched(canvas: Canvas, radius: Float) {
+        if (watched <= 0f || circle) return
+        val top = box.bottom - dp(context, BAR_DP)
+        val x = box.left + box.width() * watched.coerceIn(0.03f, 1f)
+        strip(canvas, x, top, box.right, radius, track)
+        strip(canvas, box.left, top, x, radius, bar)
+    }
+
+    private fun strip(canvas: Canvas, left: Float, top: Float, right: Float, radius: Float, p: Paint) {
+        canvas.save()
+        canvas.clipRect(left, top, right, box.bottom)
+        canvas.drawRoundRect(box, radius, radius, p)
+        canvas.restore()
     }
 
     override fun setImageDrawable(drawable: android.graphics.drawable.Drawable?) {
         if (drawable == null) { shaderFor = null; paint?.shader = null } // do not keep a recycled row's bitmap alive
         super.setImageDrawable(drawable)
     }
+
+    companion object { const val BAR_DP = 4 }
 }

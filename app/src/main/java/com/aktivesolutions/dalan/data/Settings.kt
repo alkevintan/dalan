@@ -13,6 +13,8 @@ class Settings(context: Context) {
     val allow60fps: Boolean get() = prefs.getBoolean("allow_60fps", false)
     val preferVp9: Boolean get() = prefs.getBoolean("prefer_vp9", false)
     val backgroundPlay: Boolean get() = prefs.getBoolean("background_play", true)
+    /** Picture-in-picture when the player is left while it plays. */
+    val pip: Boolean get() = prefs.getBoolean("pip", true)
     val autoplayNext: Boolean get() = prefs.getBoolean("autoplay_next", true)
 
     /** BCP-47 language tag for content (YouTube `hl`); empty means the system language. */
@@ -25,6 +27,8 @@ class Settings(context: Context) {
     var subscriptionsAsChannels: Boolean
         get() = prefs.getBoolean("subscriptions_channels", false)
         set(v) { prefs.edit().putBoolean("subscriptions_channels", v).apply() }
+    /** Videos watched here go to the account's watch history. */
+    val saveHistory: Boolean get() = prefs.getBoolean("save_history", true)
     val autoUpdateCheck: Boolean get() = prefs.getBoolean("auto_update_check", true)
 
     /** "system" (default), "light" or "dark". */

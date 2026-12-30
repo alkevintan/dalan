@@ -67,6 +67,7 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private boolean mContainsAdaptiveVideoFormats;
     private boolean mIsAuth;
     private boolean mIsSynced;
+    private String mPlaybackNonce; // DALAN
     private boolean mIsUnknownError;
     private String mPaidContentText;
     private List<EndScreenItem> mEndScreen;
@@ -575,6 +576,18 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         // So, also check internal cache state.
         // Future translations (no media) should be polled constantly.
         return containsMedia() && AppService.instance().isPlayerCacheActual() && !PoTokenGate.isPotExpired(mClient);
+    }
+
+    /** DALAN */
+    @Override
+    public String getPlaybackNonce() {
+        return mPlaybackNonce;
+    }
+
+    /** DALAN */
+    @Override
+    public void setPlaybackNonce(String nonce) {
+        mPlaybackNonce = nonce;
     }
 
     /**

@@ -335,7 +335,8 @@ internal fun ItemWrapper.getType(): Int {
                 getTileItem()?.isChannelBrowse() == true -> MediaItem.TYPE_CHANNEL
                 else -> MediaItem.TYPE_VIDEO
             }
-            else -> MediaItem.TYPE_UNDEFINED
+            // DALAN: a course ("82 lessons") has a content type of its own, and opens like a playlist
+            else -> if (getTileItem()?.isPlaylistBrowse() == true) MediaItem.TYPE_PLAYLIST else MediaItem.TYPE_UNDEFINED
         }
     // DALAN: TV search returns results as lockupViewModel with a contentType. Channel/playlist need a
     // browseEndpoint id to open. A playlist lockup that taps into a watchEndpoint is a mix: a playlist with a videoId, like mix tiles.

@@ -4,12 +4,14 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.aktivesolutions.dalan.data.AiSlop
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.PlayQueue
 import com.aktivesolutions.dalan.data.Repo
 import com.aktivesolutions.dalan.data.ResumeStore
 import com.aktivesolutions.dalan.data.Settings
+import com.aktivesolutions.dalan.data.Subscriptions
 import com.google.android.exoplayer2.C
 import com.google.android.exoplayer2.ExoPlaybackException
 import com.google.android.exoplayer2.ParserException
@@ -51,6 +53,8 @@ class PlaybackController(
         fun onMetadataFailed() {}
         /** The sleep timer was set, cancelled or went off. */
         fun onSleepTimerChanged() {}
+        /** [likeStatus] changed. */
+        fun onRatingChanged() {}
     }
 
     var listener: Listener? = null
@@ -63,9 +67,10 @@ class PlaybackController(
     var metadataObserver: (() -> Unit)? = null
 
     val settings = Settings.get(context)
-    private val resume = ResumeStore(context)
+    private val resume = ResumeStore.get(context)
     private val builder = MediaSourceBuilder(context)
     private val recovery = ErrorRecovery(3)
+    private val watched = WatchReporter { info, sec -> if (settings.saveHistory && Repo.isSignedIn()) Repo.reportWatched(info, sec) }
     private val handler = Handler(Looper.getMainLooper())
 
     var videoId: String? = null
@@ -80,6 +85,27 @@ class PlaybackController(
         private set
     var chosenCaption: MediaSubtitle? = null
         private set
+
+    /** MediaItemMetadata.LIKE_STATUS_*: what YouTube said, then what the user picked. */
+    var likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
+        private set
+    private var rating: String? = null // the video whose rating is on its way
+
+    /** Rates the video with [status], or takes that back when it has it already. */
+    fun rate(status: Int, onFailed: () -> Unit) {
+        val id = videoId ?: return
+        if (rating == id) return
+        val old = likeStatus
+        val new = if (old == status) MediaItemMetadata.LIKE_STATUS_INDIFFERENT else status
+        likeStatus = new
+        rating = id
+        listener?.onRatingChanged()
+        Repo.setLikeStatus(id, old, new).subscribe({ if (rating == id) rating = null }, {
+            if (rating == id) rating = null
+            if (id == videoId) { likeStatus = old; listener?.onRatingChanged() }
+            onFailed()
+        })
+    }
 
     val sleepTimer = SleepTimer({ fallAsleep() }, { listener?.onSleepTimerChanged() })
     /** The sleep timer paused playback, and nobody resumed it yet: nothing may start by itself. */
@@ -115,11 +141,15 @@ class PlaybackController(
         override fun run() {
             if (!isPlaying()) { ticking = false; return }
             recovery.onTick(player.playbackState == Player.STATE_READY, player.currentPosition)
+            if (player.playbackState == Player.STATE_READY) onPlayed(player.currentPosition)
             checkStall()
             if (++tickCount % (SAVE_INTERVAL_MS / TICK_MS).toInt() == 0) savePosition()
             handler.postDelayed(this, TICK_MS)
         }
     }
+
+    /** Another second has played. */
+    @VisibleForTesting internal fun onPlayed(positionMs: Long) = watched.onTick(positionMs)
 
     private var bufferingTicks = 0
 
@@ -189,9 +219,11 @@ class PlaybackController(
         if (!force && id == videoId && player.playbackState != Player.STATE_IDLE) {
             if (mixId != null && mixId != mix.id) { mix.onOpened(id, mixId); loadMetadata(id) }
             PlayQueue.remove(id)
+            if (player.playbackState == Player.STATE_ENDED) { player.seekTo(startSeconds * 1000L); player.playWhenReady = true } // again
             return
         }
         savePosition()
+        watched.onLeft()
         asleep = false
         mix.onOpened(id, mixId)
         afterQueue = null
@@ -201,9 +233,11 @@ class PlaybackController(
         metadataFailed = false
         formatInfo = null
         lastError = null
+        pendingSeek = null
         sessionMaxHeight = null
-        selector.chosenHeight = null
+        selector.reset()
         chosenCaption = null
+        likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
         recovery.reset(id)
         listener?.onVideoOpened(id)
         listener?.onErrorCleared()
@@ -215,9 +249,12 @@ class PlaybackController(
 
     private fun loadMetadata(id: String) {
         metaAction?.dispose()
+        val asked = Subscriptions.now()
         metaAction = Repo.metadata(id, mix.id).subscribe({ m ->
             if (id == videoId) {
                 metadata = m
+                if (rating != id) likeStatus = m.likeStatus
+                if (Repo.isSignedIn()) Subscriptions.learn(m.channelId, m.isSubscribed, asked)
                 // AI slop filter: learn the related channels' handles in the background, before autoplay picks one.
                 AiSlop.prefetchAsync(m.suggestions.orEmpty().flatMap { it?.mediaItems.orEmpty() })
                 listener?.onMetadata(m); metadataObserver?.invoke()
@@ -226,6 +263,15 @@ class PlaybackController(
             Log.w(TAG, "metadata failed", it)
             if (id == videoId) { metadataFailed = true; listener?.onMetadataFailed() }
         })
+    }
+
+    /** A position picked before the streams were there, or while they are fetched again. */
+    private var pendingSeek: Long? = null
+
+    /** Goes to [ms], also when the video is still loading. */
+    fun seekTo(ms: Long) {
+        if (player.playbackState == Player.STATE_IDLE) pendingSeek = ms
+        player.seekTo(ms)
     }
 
     /** Re-resolves the current video (after an error) and continues at [positionMs]. */
@@ -237,7 +283,7 @@ class PlaybackController(
         player.stop(true)
         applyPolicySettings()
         formatAction = Repo.formatInfo(id).subscribe({ f ->
-            if (id == videoId) onFormatInfo(f, startMs)
+            if (id == videoId) { watched.onLoaded(f); onFormatInfo(f, startMs) }
         }, { e ->
             if (id == videoId) onFailure(FailureKind.FORMAT_FETCH, e.message ?: e.javaClass.simpleName, null, startMs)
         })
@@ -283,9 +329,11 @@ class PlaybackController(
                 player.prepare(source, false, true) // resetPosition=false so the seek sticks
             }
         } else {
-            if (startMs > 0) player.seekTo(startMs) else player.seekTo(0)
-            player.prepare(source, startMs <= 0, true)
+            val at = pendingSeek ?: startMs.coerceAtLeast(0)
+            player.seekTo(at)
+            player.prepare(source, at <= 0, true)
         }
+        pendingSeek = null
         player.playWhenReady = !asleep
         updateTick()
     }
@@ -319,6 +367,22 @@ class PlaybackController(
     fun setQuality(height: Int?) {
         selector.chosenHeight = height
         selector.reselect()
+    }
+
+    /** Audio languages to choose from, empty when there is only one. Kept until the next video, also through a reload. */
+    fun audioLanguages(): List<String> = selector.audioLanguages
+    fun currentAudio(): String? = selector.selectedAudio
+
+    fun setAudio(language: String) {
+        selector.chosenAudio = language
+        selector.reselect()
+    }
+
+    /** Plays at double speed until it is called with false. Returns false if there is nothing to speed up. */
+    fun fastForward(on: Boolean): Boolean {
+        if (on && (!isPlaying() || speed >= FAST || formatInfo?.isLive == true)) return false
+        player.setPlaybackParameters(PlaybackParameters(if (on) FAST else speed))
+        return true
     }
 
     fun setSpeed(s: Float) {
@@ -380,7 +444,11 @@ class PlaybackController(
         lastState = playbackState
         if (justEnded && !asleep) onEnded()
         updateTick()
-        if (!playWhenReady) savePosition()
+        if (!playWhenReady) {
+            savePosition()
+            // Closing the session stops the player first: then the last position seen counts.
+            if (playbackState == Player.STATE_READY) watched.onPaused(player.currentPosition) else watched.flush()
+        }
     }
 
     override fun onTracksChanged(trackGroups: TrackGroupArray, trackSelections: TrackSelectionArray) {
@@ -459,7 +527,9 @@ class PlaybackController(
 
     private fun onEnded() {
         val id = videoId ?: return
-        resume.save(id, 0, 0) // finished: forget the position
+        val length = formatInfo?.takeIf { !it.isLive }?.let { f -> f.lengthSeconds?.toLongOrNull()?.takeIf { it > 0 }?.times(1000) ?: player.duration.takeIf { it > 0 } } ?: 0
+        resume.save(id, length, length) // watched to its end: starts over next time
+        watched.onEnded()
         if (sleepTimer.choice == SleepTimer.END_OF_VIDEO) { sleepTimer.set(SleepTimer.OFF); fallAsleep(); return }
         if (hasNextAtEnd()) playNext()
     }
@@ -517,6 +587,7 @@ class PlaybackController(
 
     fun release() {
         savePosition()
+        watched.onLeft()
         handler.removeCallbacksAndMessages(null)
         sleepTimer.release()
         formatAction?.dispose(); metaAction?.dispose()
@@ -527,6 +598,7 @@ class PlaybackController(
     }
 
     private companion object {
+        private const val FAST = 2f
         const val TAG = "PlaybackController"
         const val SAVE_INTERVAL_MS = 5_000L
         const val TICK_MS = 1_000L

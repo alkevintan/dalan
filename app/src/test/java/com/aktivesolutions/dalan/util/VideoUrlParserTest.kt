@@ -41,9 +41,53 @@ class VideoUrlParserTest {
     }
 
     @Test fun fromSharedText() {
-        assertEquals(ParsedVideo(id, 5), VideoUrlParser.parseFromText("Check this out: https://youtu.be/$id?t=5 so good"))
-        assertEquals(ParsedVideo(id, 0), VideoUrlParser.parseFromText("https://www.youtube.com/watch?v=$id"))
-        assertNull(VideoUrlParser.parseFromText("no link here"))
-        assertNull(VideoUrlParser.parseFromText(null))
+        assertEquals(YouTubeLink.Video(ParsedVideo(id, 5)), VideoUrlParser.parseLinkFromText("Check this out: https://youtu.be/$id?t=5 so good"))
+        assertEquals(YouTubeLink.Video(ParsedVideo(id, 0)), VideoUrlParser.parseLinkFromText("https://www.youtube.com/watch?v=$id"))
+        assertNull(VideoUrlParser.parseLinkFromText("no link here"))
+        assertNull(VideoUrlParser.parseLinkFromText(null))
+    }
+
+    private val channel = "UCBJycsmduvYEL83R_U4JriQ"
+
+    @Test fun channelLinks() {
+        val byId = YouTubeLink.Channel(channel)
+        assertEquals(byId, VideoUrlParser.parseLink("https://www.youtube.com/channel/$channel"))
+        assertEquals(byId, VideoUrlParser.parseLink("https://m.youtube.com/channel/$channel/videos?view=0"))
+        assertEquals(YouTubeLink.NamedChannel("@mkbhd"), VideoUrlParser.parseLink("https://www.youtube.com/@mkbhd"))
+        assertEquals(YouTubeLink.NamedChannel("@mkbhd"), VideoUrlParser.parseLink("youtube.com/@mkbhd/shorts?si=x"))
+        assertEquals("https://www.youtube.com/c/veritasium", (VideoUrlParser.parseLink("https://www.youtube.com/c/veritasium/about") as YouTubeLink.NamedChannel).url)
+        assertEquals("veritasium", (VideoUrlParser.parseLink("https://www.youtube.com/user/veritasium") as YouTubeLink.NamedChannel).name)
+        for (bad in listOf("channel/", "channel/UCshort", "channel/../x", "@", "c/", "user", "feed/subscriptions")) assertNull(bad, VideoUrlParser.parseLink("https://www.youtube.com/$bad"))
+        assertNull(VideoUrlParser.parseLink("https://example.com/@mkbhd"))
+        assertNull(VideoUrlParser.parseLink("https://youtube.com.example.com/@mkbhd"))
+    }
+
+    @Test fun handlesOfEveryKind() {
+        fun path(url: String) = (VideoUrlParser.parseLinkFromText(url) as? YouTubeLink.NamedChannel)?.path
+        assertEquals("@mkbhd", path("https://www.youtube.com/%40mkbhd"))
+        for (end in listOf("!", ":", "]", "*", "?", "\u201D", "\u3002", "...", ")!")) assertEquals(end, "@mkbhd", path("See https://youtube.com/@mkbhd$end"))
+        assertEquals("@\u0939\u093F\u0928\u094D\u0926\u0940", path("(https://youtube.com/@\u0939\u093F\u0928\u094D\u0926\u0940)")) // ends in a vowel sign
+        assertEquals("@%E3%83%92", path("https://www.youtube.com/@%E3%83%92"))
+        assertEquals("@a_b-", path("https://www.youtube.com/@a_b-"))
+        assertNull(path("notyoutube.com/@mkbhd")); assertNull(path("https://my-youtube.com/@mkbhd"))
+        assertEquals("@mkbhd", path("at www.youtube.com/@mkbhd"))
+    }
+
+    @Test fun playlistLinks() {
+        assertEquals(YouTubeLink.Playlist("PLabc-123_x"), VideoUrlParser.parseLink("https://www.youtube.com/playlist?list=PLabc-123_x&si=y"))
+        assertNull(VideoUrlParser.parseLink("https://www.youtube.com/playlist"))
+        assertNull(VideoUrlParser.parseLink("https://www.youtube.com/playlist?list=a%22b"))
+        assertEquals("a video of a playlist plays", YouTubeLink.Video(ParsedVideo(id)), VideoUrlParser.parseLink("https://www.youtube.com/watch?v=$id&list=PLabc"))
+    }
+
+    @Test fun everySharedLinkOpens() {
+        assertEquals(YouTubeLink.Channel(channel), VideoUrlParser.parseLink(ShareLinks.channel(channel)))
+        assertEquals(YouTubeLink.Playlist("PLabcdefghijk"), VideoUrlParser.parseLink(ShareLinks.playlist("VLPLabcdefghijk")))
+        assertEquals(YouTubeLink.Video(ParsedVideo(id, 9)), VideoUrlParser.parseLink(ShareLinks.video(id, 9)))
+    }
+
+    @Test fun linksInSharedText() {
+        assertEquals(YouTubeLink.NamedChannel("@mkbhd"), VideoUrlParser.parseLinkFromText("Look: https://www.youtube.com/@mkbhd, he is good"))
+        assertEquals("links that lead nowhere are passed over", YouTubeLink.Video(ParsedVideo(id)), VideoUrlParser.parseLinkFromText("https://www.youtube.com/feed/you https://youtu.be/$id"))
     }
 }

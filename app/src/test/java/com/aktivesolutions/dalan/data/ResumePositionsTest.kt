@@ -40,10 +40,19 @@ class ResumePositionsTest {
         val r = ResumePositions(300)
         r.put("a", 580_000, 600_000) // 20 s left
         assertEquals(0, r.resumeFor("a"))
-        assertNull(r.get("a"))
         r.put("b", 60_000, 600_000)
-        r.put("b", 590_000, 600_000) // finishing removes the entry
-        assertNull(r.get("b"))
+        r.put("b", 600_000, 600_000) // finished: starts over
+        assertEquals(0, r.resumeFor("b"))
+    }
+
+    @Test fun howMuchWasWatched() {
+        val r = ResumePositions(300)
+        assertNull(r.watched("a"))
+        r.put("a", 150_000, 600_000); assertEquals(0.25f, r.watched("a")!!, 0f)
+        r.put("a", 600_000, 600_000); assertEquals(1f, ResumePositions.parse(r.serialize()).watched("a")!!, 0f)
+        r.put("short", 6_000, 30_000); assertEquals("a short one isn't finished yet", 0.2f, r.watched("short")!!, 0f)
+        r.put("unknown", 60_000, 0); assertNull(r.watched("unknown"))
+        r.put("a", 0, 0); assertNull(r.watched("a"))
     }
 
     @Test fun ignoresTinyPositions() {

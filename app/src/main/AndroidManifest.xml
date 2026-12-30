@@ -55,6 +55,7 @@
 
         <activity
             android:name=".ui.PlayerActivity"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|layoutDirection|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
@@ -81,6 +82,31 @@
                 <data android:scheme="https" />
                 <data android:scheme="http" />
                 <data android:host="youtu.be" />
+            </intent-filter>
+        </activity>
+
+        <!-- Channel and playlist links, and links shared as text: sends them on to the right screen. -->
+        <activity
+            android:name=".ui.LinkActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="www.youtube.com" />
+                <data android:host="youtube.com" />
+                <data android:host="m.youtube.com" />
+                <data android:host="music.youtube.com" />
+                <data android:pathPrefix="/channel/" />
+                <data android:pathPrefix="/@" />
+                <data android:pathPrefix="/c/" />
+                <data android:pathPrefix="/user/" />
+                <data android:path="/playlist" />
+                <data android:path="/playlist/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

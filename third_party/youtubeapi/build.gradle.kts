@@ -3,6 +3,7 @@ plugins {
 }
 
 android {
+    testOptions { unitTests.isReturnDefaultValues = true } // android.util.Log
     namespace = "com.liskovsoft.youtubeapi"
     compileSdk {
         version = release(37) { minorApiLevel = 0 }

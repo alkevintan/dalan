@@ -134,9 +134,13 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val wasClosed = closed
         if (intent?.action != ACTION_CLOSE) closed = false
         when (intent?.action) {
-            ACTION_TOGGLE -> controller.togglePlay()
+            ACTION_TOGGLE -> controller.videoId.let { id ->
+                // An old button after the session was closed: there is nothing loaded to play on.
+                if (wasClosed && id != null) controller.open(id, force = true) else controller.togglePlay()
+            }
             ACTION_NEXT -> controller.playNext()
             ACTION_CLOSE -> closeService()
         }

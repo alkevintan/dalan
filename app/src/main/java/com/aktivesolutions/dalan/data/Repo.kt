@@ -1,9 +1,11 @@
 package com.aktivesolutions.dalan.data
 
+import android.util.Log
 import com.liskovsoft.mediaserviceinterfaces.ContentService
 import com.liskovsoft.mediaserviceinterfaces.MediaItemService
 import com.liskovsoft.mediaserviceinterfaces.ServiceManager
 import com.liskovsoft.mediaserviceinterfaces.SignInService
+import com.liskovsoft.mediaserviceinterfaces.data.ChatItem
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account
 import com.liskovsoft.mediaserviceinterfaces.data.CommentGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
@@ -49,38 +51,39 @@ object Repo {
      * account. (WEB FEtrending is probably retired by YouTube, so no Trending.) It arrives in one or more parts; the last one leads to
      * [moreSections]. Home is empty for a logged-out user (SmartTube's BrowsePresenter switches to Music on first run for that reason).
      */
-    fun sections(type: Int): Observable<SectionList> = parts(content.getSectionsObserve(type).doOnNext { AiSlop.prefetch(it.groups) })
+    fun sections(type: Int): Observable<SectionList> = parts(content.getSectionsObserve(type).offMain().doOnNext { AiSlop.prefetch(it.groups) })
 
     /** The page of rows after [page], in one or more parts. No rows: that was the last page. */
     fun moreSections(page: SectionList): Observable<SectionList> =
-        parts(content.continueSectionsObserve(page).doOnNext { AiSlop.prefetch(it.groups) })
+        parts(content.continueSectionsObserve(page).offMain().doOnNext { AiSlop.prefetch(it.groups) })
 
-    fun search(q: String): Observable<List<MediaGroup>> = feed(content.getSearchObserve(q))
+    /** @param options flags of SearchOptions, 0 for none */
+    fun search(q: String, options: Int = 0): Observable<List<MediaGroup>> = feed(if (options == 0) content.getSearchObserve(q) else content.getSearchObserve(q, options))
     fun channel(item: MediaItem): Observable<List<MediaGroup>> = feed(content.getChannelObserve(item))
     fun channel(channelId: String): Observable<List<MediaGroup>> = feed(content.getChannelObserve(channelId))
 
     /** The channel's tabs that Dalan knows, in our order; Videos already has its first page. Empty if YouTube lists none. */
     fun channelTabs(channelId: String): Observable<List<Pair<ChannelTab, MediaGroup>>> =
-        ui(content.getChannelTabsObserve(channelId)
+        ui(content.getChannelTabsObserve(channelId).offMain()
             .map { groups -> ChannelTab.values().mapNotNull { t -> groups.firstOrNull { it.title == t.key }?.let { t to it } } }
             .doOnNext { tabs -> tabs.forEach { AiSlop.prefetch(it.second) } }
             .timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
     /** The first page of one of [channelTabs]. */
     fun channelTab(tab: MediaGroup): Observable<MediaGroup> =
-        ui(content.getChannelTabObserve(tab).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+        ui(content.getChannelTabObserve(tab).offMain().doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
     /** What a channel has for [q]: videos, Shorts, streams and playlists mixed. */
     fun channelSearch(channelId: String, q: String): Observable<MediaGroup> =
-        ui(content.getChannelSearchObserve(channelId, q).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+        ui(content.getChannelSearchObserve(channelId, q).offMain().doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
     fun group(item: MediaItem): Observable<MediaGroup> =
-        ui(content.getGroupObserve(item).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+        ui(content.getGroupObserve(item).offMain().doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
     fun suggest(q: String): Observable<List<String>> = ui(content.getSearchTagsObserve(q))
 
     fun continueGroup(g: MediaGroup): Observable<MediaGroup> =
-        ui(content.continueGroupObserve(g).doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+        ui(content.continueGroupObserve(g).offMain().doOnNext { AiSlop.prefetch(it) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
     /** With a [mixId] the suggestions start with that mix's songs. */
     fun metadata(videoId: String, mixId: String? = null): Observable<MediaItemMetadata> =
@@ -90,7 +93,18 @@ object Repo {
     fun comments(key: String): Observable<CommentGroup> =
         ui(manager.commentsService.getCommentsObserve(key).timeout(TIMEOUT_S, TimeUnit.SECONDS))
 
+    /** The messages in a live stream's chat, from the latest ones on, a few at a time. Goes on until it is disposed. */
+    fun liveChat(key: String): Observable<List<ChatItem>> =
+        ui(manager.liveChatService.openLiveChatObserve(key).buffer(500, TimeUnit.MILLISECONDS).filter { it.isNotEmpty() })
+
     fun formatInfo(videoId: String): Observable<MediaItemFormatInfo> = ui(items.getFormatInfoObserve(videoId))
+
+    /** Puts the position in the account's watch history. One at a time and in order: the service remembers the last one it sent. */
+    fun reportWatched(info: MediaItemFormatInfo, positionSec: Float) {
+        Schedulers.single().scheduleDirect {
+            try { if (isSignedIn()) items.updateHistoryPosition(info, positionSec) } catch (e: Exception) { Log.w("Repo", "watch history: $e") }
+        }
+    }
 
     // ---- Account (sign in with a code at yt.be/activate) ----
 
@@ -122,7 +136,7 @@ object Repo {
 
     private fun notifyAccountChanged() {
         val h = android.os.Handler(android.os.Looper.getMainLooper())
-        h.post { for (l in accountListeners) l() }
+        h.post { Subscriptions.clear(); for (l in accountListeners) l() }
     }
 
     /** Listener runs on the main thread when the account is added, switched or removed. Remove it in onDestroy. */
@@ -142,11 +156,11 @@ object Repo {
 
     /** The channels the user subscribes to: those with new videos first, then by name. */
     fun subscribedChannels(): Observable<List<MediaGroup>> =
-        single(content.subscribedChannelsByNewContentObserve.map { SubscribedChannel.group(it) })
+        single(content.subscribedChannelsByNewContentObserve.offMain().map { SubscribedChannel.group(it) })
 
     /** The videos behind the [key] of one of [subscribedChannels], and the channel's id if they tell it. */
     fun subscribedChannel(key: String): Observable<Pair<MediaGroup, String?>> =
-        ui(content.getGroupObserve(key).map { g ->
+        ui(content.getGroupObserve(key).offMain().map { g ->
             val videos = g.mediaItems.orEmpty().filterNotNull()
             // The id most of them have: a video made with another channel can carry that one's.
             val id = videos.mapNotNull { v -> v.channelId?.takeIf { it.startsWith("UC") } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
@@ -154,6 +168,12 @@ object Repo {
                     ?.let { try { items.getMetadata(it)?.channelId } catch (_: Exception) { null } }
             g to id
         }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
+    /** The id of the channel at [url]: an address with its handle or name (see YouTubeLink.NamedChannel). */
+    fun channelAt(url: String): Observable<String> = ui(Observable.fromCallable { LinkLookup.id(url) }.timeout(TIMEOUT_S, TimeUnit.SECONDS))
+
+    /** The title of the public playlist at [url]. Emits nothing if it can't be told. */
+    fun playlistTitle(url: String): Observable<String> = ui(Observable.defer { LinkLookup.playlistTitle(url)?.let { Observable.just(it) } ?: Observable.empty() })
 
     /** Details of the video whose channel is wanted. */
     fun channelOf(videoId: String): Observable<MediaItemMetadata> = metadata(videoId).take(1).timeout(TIMEOUT_S, TimeUnit.SECONDS, AndroidSchedulers.mainThread())
@@ -191,6 +211,8 @@ object Repo {
         }
     }
 
+    fun setSubscribed(channelId: String, on: Boolean): Completable = action { if (on) items.subscribe(channelId) else items.unsubscribe(channelId) }
+
     fun playlists(): Observable<List<MediaGroup>> = single(content.playlistsObserve)
 
     /** The user's playlists, with the ones that hold [videoId] marked as selected. */
@@ -226,6 +248,12 @@ object Repo {
     fun invalidateFormatCache() = manager.invalidateFormatCache()
     fun reloadPlayerResponse(videoId: String, token: String?) = manager.reloadPlayerResponse(videoId, token)
 
+    /**
+     * The service delivers on the main thread already: goes back to an I/O thread for what Dalan does with the answer.
+     * An error waits for the parts before it.
+     */
+    private fun <T> Observable<T>.offMain(): Observable<T> = observeOn(Schedulers.io(), true)
+
     private fun <T> ui(o: Observable<T>): Observable<T> =
         o.subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
 
@@ -236,7 +264,7 @@ object Repo {
      */
     private fun feed(o: Observable<List<MediaGroup>>): Observable<List<MediaGroup>> =
         // AI slop filter (opt-in): look up the page's unknown channel handles before showing it (io thread, <= ~1.5 s).
-        parts(o.take(FEED_PARTIALS.toLong()).doOnNext { AiSlop.prefetch(it) })
+        parts(o.take(FEED_PARTIALS.toLong()).offMain().doOnNext { AiSlop.prefetch(it) })
             .defaultIfEmpty(emptyList())
             .scan(emptyList<MediaGroup>()) { acc, next -> acc + next }
             .skip(1)

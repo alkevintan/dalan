@@ -236,12 +236,12 @@ class SettingsActivity : ThemedActivity() {
     }
 
     /** [before] can veto a change (and make it itself later). */
-    private fun LinearLayout.switch(key: String, default: Boolean, label: Int, summary: Int = 0, before: (Boolean) -> Boolean = { true }) {
+    private fun LinearLayout.switch(key: String, default: Boolean, label: Int, summary: Int = 0, enabled: () -> Boolean = { true }, before: (Boolean) -> Boolean = { true }) {
         val sw = switchView(this@SettingsActivity)
         sw.isClickable = false; sw.isFocusable = false // the whole row is the target
         sw.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         val value = { prefs.getBoolean(key, default) }
-        val r = row(label, { if (summary == 0) null else getString(summary) }, trailing = sw) {
+        val r = row(label, { if (summary == 0) null else getString(summary) }, enabled, trailing = sw) {
             val now = !value()
             if (before(now)) { prefs.edit().putBoolean(key, now).apply(); refresh() }
         }
@@ -285,6 +285,7 @@ class SettingsActivity : ThemedActivity() {
             if (!Repo.isSignedIn()) getString(R.string.pref_sign_in)
             else accountName()?.let { getString(R.string.pref_signed_in_as, it) } ?: getString(R.string.signin_done_generic)
         }) { if (Repo.isSignedIn()) confirmSignOut() else startActivity(Intent(context, SignInActivity::class.java)) }
+        switch("save_history", true, R.string.pref_history, R.string.pref_history_sum, enabled = { Repo.isSignedIn() })
     }
 
     private fun LinearLayout.appearance() =
@@ -324,6 +325,7 @@ class SettingsActivity : ThemedActivity() {
         switch("allow_60fps", false, R.string.pref_allow_60, R.string.pref_allow_60_sum)
         if (Codecs.hasHardwareVp9) switch("prefer_vp9", false, R.string.pref_prefer_vp9, R.string.pref_prefer_vp9_sum)
         switch("background_play", true, R.string.pref_bg, R.string.pref_bg_sum)
+        if (PipUi.isSupported(this@SettingsActivity)) switch("pip", true, R.string.pref_pip, R.string.pref_pip_sum)
         switch("autoplay_next", true, R.string.pref_autoplay)
         choice("caption_lang", "off", R.string.pref_caption_lang, R.array.caption_entries, R.array.caption_values)
     }

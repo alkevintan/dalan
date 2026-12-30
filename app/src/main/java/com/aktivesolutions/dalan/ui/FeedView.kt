@@ -16,6 +16,7 @@ import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.PlaylistCard
 import com.aktivesolutions.dalan.data.Repo
+import com.aktivesolutions.dalan.data.ResumeStore
 import com.google.android.material.loadingindicator.LoadingIndicator
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
@@ -41,6 +42,7 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     /** Every card is a playlist, whatever it says (see [PlaylistCard]). */
     var holdsPlaylists = false
+        set(v) { field = v; gridAdapter.progress = !v }
 
     /** Playlists among the videos open their page. (A mix has none.) */
     var playlistPages = false
@@ -138,6 +140,17 @@ class FeedView(context: Context) : FrameLayout(context) {
         addView(errorBox, LayoutParams(WRAP, WRAP, Gravity.CENTER))
         applyWidth()
         showLoading()
+    }
+
+    private var progressSeen = ResumeStore.get(context).version
+
+    /** Back from the player: the bars on the thumbnails can have changed. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        val now = ResumeStore.get(context).version
+        if (visibility != View.VISIBLE || now == progressSeen) return
+        progressSeen = now
+        if (flat) gridAdapter.refreshProgress() else sectionsAdapter.refreshProgress()
     }
 
     private fun columns() = when (context.widthClass) {
@@ -516,9 +529,13 @@ class SectionsAdapter(
     }
 
     override fun onBindViewHolder(h: RowHolder, position: Int, payloads: List<Any>) {
-        if (payloads.isNotEmpty() && h.group === rows[position].group) h.adapter.update(rows[position].items)
-        else onBindViewHolder(h, position)
+        if (payloads.isEmpty() || h.group !== rows[position].group) { onBindViewHolder(h, position); return }
+        if (EXTENDED in payloads) h.adapter.update(rows[position].items)
+        if (PROGRESS in payloads) h.adapter.refreshProgress()
     }
+
+    /** The bars on the thumbnails can have changed. */
+    fun refreshProgress() = notifyItemRangeChanged(0, rows.size, PROGRESS)
 
     override fun onViewRecycled(h: RowHolder) {
         val g = h.group ?: return
@@ -526,7 +543,7 @@ class SectionsAdapter(
         if (rows.any { it.group === g }) h.row.layoutManager!!.onSaveInstanceState()?.let { positions[g] = it }
     }
 
-    private companion object { val EXTENDED = Any() }
+    private companion object { val EXTENDED = Any(); val PROGRESS = Any() }
 }
 
 private fun MediaItem.isBlankCard() =

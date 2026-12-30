@@ -18,9 +18,12 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.aktivesolutions.dalan.R
+import com.aktivesolutions.dalan.data.Repo
+import com.aktivesolutions.dalan.data.Subscriptions
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
@@ -28,6 +31,7 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.R as MR
+import java.lang.ref.WeakReference
 
 /** Material 3 window size classes. They go by the window's width, not by orientation. */
 enum class WidthClass { COMPACT, MEDIUM, EXPANDED }
@@ -87,6 +91,33 @@ internal fun tonalButton(c: Context, label: CharSequence, icon: Int = 0, onClick
         setOnClickListener(onClick)
     }
 
+/** Subscribe, or Subscribed for a channel the account follows. Gone while signed out, or while the state isn't known. See [bindSubscribe]. */
+internal fun subscribeButton(c: Context) = (tonalButton(c, "") {} as MaterialButton).apply { visibility = View.GONE }
+
+internal fun bindSubscribe(b: MaterialButton, channelId: String?, name: String) {
+    val c = b.context
+    val on = Subscriptions[channelId]
+    b.visibility = if (channelId != null && on != null && Repo.isSignedIn()) View.VISIBLE else View.GONE
+    if (channelId == null || on == null) return
+    b.setText(if (on) R.string.subscribed else R.string.subscribe)
+    b.icon = if (on) ContextCompat.getDrawable(c, R.drawable.ic_check) else null
+    b.iconSize = dp(c, 18)
+    b.isSelected = on
+    val fg = ColorStateList.valueOf(c.themeColor(if (on) MR.attr.colorOnSecondaryContainer else MR.attr.colorOnPrimary))
+    b.backgroundTintList = ColorStateList.valueOf(c.themeColor(if (on) MR.attr.colorSecondaryContainer else androidx.appcompat.R.attr.colorPrimary))
+    b.setTextColor(fg)
+    b.iconTint = fg
+    b.isEnabled = !Subscriptions.isBusy(channelId)
+    b.alpha = if (b.isEnabled) 1f else 0.38f
+    val app = c.applicationContext
+    fun set(to: Boolean) = Subscriptions.set(channelId, to) { Toast.makeText(app, if (to) R.string.subscribe_failed else R.string.unsubscribe_failed, Toast.LENGTH_SHORT).show() }
+    b.setOnClickListener {
+        if (!on) set(true)
+        else MaterialAlertDialogBuilder(c).setTitle(c.getString(R.string.unsubscribe_title, name)).setMessage(R.string.unsubscribe_sum)
+            .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.unsubscribe) { _, _ -> set(false) }.showSized(400)
+    }
+}
+
 /** Material switch with a check mark on the handle when on. */
 internal fun switchView(c: Context) = com.google.android.material.materialswitch.MaterialSwitch(c).apply {
     thumbIconDrawable = ContextCompat.getDrawable(c, R.drawable.switch_thumb)
@@ -105,6 +136,16 @@ internal class TopBar(c: Context, icon: Int = R.drawable.ic_arrow_back, desc: In
         addView(title, LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(c, 4) })
         if (android.os.Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
     }
+}
+
+/** The title of what takes the place of the info in the player, with a Close button. */
+internal fun panelTitle(c: Context, title: Int, close: Int, onClose: () -> Unit) = row(c).apply {
+    setPadding(dp(c, 8), dp(c, 4), 0, dp(c, 4))
+    addView(text(c, 22f).apply {
+        setText(title)
+        if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+    }, LinearLayout.LayoutParams(0, WRAP, 1f))
+    addView(iconButton(c, R.drawable.ic_close, close) { onClose() }, LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)))
 }
 
 /** A round picture, or the first letters of [name] when there is none. */
@@ -150,11 +191,19 @@ internal fun menuRow(c: Context, icon: Int, label: CharSequence, onClick: () -> 
 }
 
 object Sheets {
+    private var open: WeakReference<android.app.Dialog>? = null
+
+    internal fun opened(d: android.app.Dialog) { open = WeakReference(d) }
+
+    /** Closes the sheet or dialog on the screen. */
+    fun dismissOpen() { open?.get()?.let { if (it.isShowing) it.dismiss() }; open = null }
+
     /** Phones get bottom sheets, larger windows get dialogs. */
     fun useSheet(c: Context) = c.widthClass == WidthClass.COMPACT
 
     fun bottomSheet(c: Context, content: View): BottomSheetDialog {
         val d = BottomSheetDialog(c)
+        opened(d)
         val box = column(c)
         box.addView(View(c).apply { // drag handle
             background = GradientDrawable().apply { cornerRadius = dp(c, 2).toFloat(); setColor(c.themeColor(MR.attr.colorOnSurfaceVariant)) }
@@ -240,6 +289,7 @@ internal fun MaterialAlertDialogBuilder.showSized(maxDp: Int = 560): AlertDialog
 
 internal fun AlertDialog.showSized(maxDp: Int = 560) {
     show()
+    Sheets.opened(this)
     val screen = context.resources.displayMetrics.widthPixels
     window?.setLayout(minOf(dp(context, maxDp + 48), screen), WRAP)
 }

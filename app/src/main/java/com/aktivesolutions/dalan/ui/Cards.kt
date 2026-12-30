@@ -11,6 +11,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
 import com.aktivesolutions.dalan.data.QueuedVideo
+import com.aktivesolutions.dalan.data.ResumeStore
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import java.util.Locale
 
@@ -33,7 +34,7 @@ class CardHolder(v: View) : RecyclerView.ViewHolder(v) {
     val subtitle: TextView = v.findViewById(R.id.subtitle)
 
     /** @param thumbW width the thumbnail is shown at, in pixels: the size it is decoded to */
-    fun bind(item: MediaItem, thumbW: Int) {
+    fun bind(item: MediaItem, thumbW: Int, progress: Boolean = true) {
         val c = itemView.context
         val isChannel = item.type == MediaItem.TYPE_CHANNEL
         title.text = item.title ?: ""
@@ -54,6 +55,7 @@ class CardHolder(v: View) : RecyclerView.ViewHolder(v) {
             badge.setCompoundDrawablesRelative(icon, null, null, null)
         }
         thumb.circle = isChannel
+        bindWatched(item, progress)
         if (row) texts.layoutParams = (texts.layoutParams as LinearLayout.LayoutParams).apply { gravity = if (isChannel) Gravity.CENTER_VERTICAL else Gravity.TOP }
         ImageLoader.load(thumb, item.cardImageUrl, thumbW, (thumbW * thumb.ratio).toInt())
     }
@@ -64,7 +66,19 @@ class CardHolder(v: View) : RecyclerView.ViewHolder(v) {
         badge.text = formatDuration(v.durationMs)
         badge.setBackgroundResource(R.drawable.badge_bg)
         badge.visibility = if (badge.text.isEmpty()) View.GONE else View.VISIBLE
+        showWatched(ResumeStore.get(itemView.context).watched(v.id))
         ImageLoader.load(thumb, videoThumbUrl(v.id), thumbW, thumbW * 9 / 16)
+    }
+
+    fun bindWatched(item: MediaItem, progress: Boolean) = showWatched(if (progress) ResumeStore.get(itemView.context).watched(item) else 0f)
+
+    private fun showWatched(part: Float) {
+        val c = itemView.context
+        thumb.watched = part
+        thumb.contentDescription = if (part > 0) c.getString(R.string.percent_watched, (part * 100).toInt().coerceAtLeast(1)) else null
+        val m = dp(c, if (part > 0) 6 + ThumbView.BAR_DP else 6)
+        val lp = badge.layoutParams as ViewGroup.MarginLayoutParams
+        if (lp.bottomMargin != m) { lp.bottomMargin = m; badge.layoutParams = lp }
     }
 
     private val row = (v as LinearLayout).orientation == LinearLayout.HORIZONTAL
@@ -100,6 +114,9 @@ class CardAdapter(
     /** A list of channels: rows with a small round picture. */
     var channelRows = false
         set(v) { if (field != v) { field = v; notifyDataSetChanged() } }
+
+    /** False for playlists: YouTube describes some as their first video, which isn't what has been watched. */
+    var progress = true
 
     /** Width of a grid cell's thumbnail in pixels. */
     var cellWidthPx = 256
@@ -152,15 +169,22 @@ class CardAdapter(
             channelRows -> dp(h.itemView.context, CHANNEL_THUMB_DP)
             listRows -> dp(h.itemView.context, ROW_THUMB_DP)
             else -> cellWidthPx
-        })
+        }, progress)
         h.itemView.setOnClickListener { onClick(item) }
         val lc = onLongClick
         if (lc != null) h.itemView.setOnLongClickListener { lc(item); true } else h.itemView.setOnLongClickListener(null)
     }
 
+    override fun onBindViewHolder(h: CardHolder, position: Int, payloads: List<Any>) {
+        if (payloads.isEmpty()) onBindViewHolder(h, position) else h.bindWatched(items[position], progress)
+    }
+
+    /** Only the bars on the thumbnails: keeps the cards, their pictures and the focus. */
+    fun refreshProgress() = notifyItemRangeChanged(0, items.size, PROGRESS)
+
     override fun onViewRecycled(h: CardHolder) { ImageLoader.cancel(h.thumb) }
 
-    private companion object { const val ROW_THUMB_DP = 160; const val CHANNEL_THUMB_DP = 56 }
+    private companion object { val PROGRESS = Any(); const val ROW_THUMB_DP = 160; const val CHANNEL_THUMB_DP = 56 }
 }
 
 internal fun dp(context: Context, v: Int): Int = (v * context.resources.displayMetrics.density + 0.5f).toInt()
