@@ -95,6 +95,8 @@
     <string name="speed">Speed</string>
     <string name="related">Related videos</string>
     <string name="show_more">Show more</string>
+    <!-- Read out for the button below a group of videos -->
+    <string name="show_more_of">Show more: %1$s</string>
     <string name="show_less">Show less</string>
     <string name="now_playing">Now playing</string>
     <string name="close">Close</string>

@@ -14,7 +14,8 @@ No Google account or Google Play Services is needed (signing in is optional).
 
 ## Features (0.1)
 - **Feeds that work without an account:** Music (the default when signed out), Gaming, News, Sports and Live.
-  Feeds show rows of cards, or a grid (a list on phones). More loads as you scroll: rows also grow sideways.
+  Every feed scrolls up and down: a grid, or a list on phones. Topics have a title above each group of videos and a Show more button below
+  it. Home mixes its groups into one feed and shows each video once. More loads as you scroll.
 - **Sign in with a code:** Settings > Account shows a code to enter at `yt.be/activate` (the YouTube TV
   device flow). Once signed in, the destinations are Home (the default), Subscriptions, History, Playlists and the five
   topic feeds. Tablets list every topic on the rail; phones fold them into one destination, Topics, with a tab for each.

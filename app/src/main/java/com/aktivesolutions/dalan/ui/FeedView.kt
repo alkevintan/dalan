@@ -1,18 +1,16 @@
 package com.aktivesolutions.dalan.ui
 
 import android.content.Context
-import android.os.Parcelable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.aktivesolutions.dalan.R
+import com.aktivesolutions.dalan.data.FeedMix
 import com.aktivesolutions.dalan.data.Filters
 import com.aktivesolutions.dalan.data.PlaylistCard
 import com.aktivesolutions.dalan.data.Repo
@@ -26,9 +24,9 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * Shared feed widget: a grid (4 columns, 3 on medium windows, a list on phones) with infinite scroll through
- * `continueGroup`, or a vertical list of titled horizontal rows, plus loading/error/empty states. Rows page both ways: more rows
- * at the bottom, more videos at the end of a row.
+ * Shared feed widget: a grid (4 columns, 3 on medium windows, a list on phones) with infinite scroll, plus loading/error/empty
+ * states. It shows the videos of one group, which grows through `continueGroup`, or the titled rows that YouTube sends for Home and
+ * the topics: below each other, or [mixed]. More rows load at the bottom.
  */
 class FeedView(context: Context) : FrameLayout(context) {
     private val recycler = RecyclerView(context)
@@ -57,6 +55,9 @@ class FeedView(context: Context) : FrameLayout(context) {
             applyWidth()
         }
 
+    /** Rows become one feed without titles. Set it before loading. */
+    var mixed = false
+
     private fun target(item: MediaItem) = when {
         holdsPlaylists -> PlaylistCard.of(item)
         playlistPages && item.type == MediaItem.TYPE_PLAYLIST && item.playlistId?.startsWith("RD") != true -> PlaylistCard.of(item)
@@ -65,12 +66,11 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     private val cardClick: (MediaItem) -> Unit = { Nav.open(context, target(it)) }
     private val cardLongClick: (MediaItem) -> Unit = { item ->
-        FilterUi.showItemMenu(context, target(item), { reapplyFilters() }, { dismissed.add(item); reapplyFilters() }, filterEnabled, viewChannel = !titleOnlyFilters)
+        FilterUi.showItemMenu(context, target(item), { reapplyFilters() }, { dismiss(item); reapplyFilters() }, filterEnabled, viewChannel = !titleOnlyFilters)
     }
-    private val gridAdapter = CardAdapter(0, cardClick, cardLongClick)
+    private val gridAdapter = CardAdapter(cardClick, cardLongClick)
     private val grid = GridLayoutManager(context, columns())
-    private val list = LinearLayoutManager(context)
-    private val sectionsAdapter = SectionsAdapter(context, cardClick, cardLongClick) { group, retry -> loadMoreInRow(group, retry) }
+    private val sectionsAdapter = SectionsAdapter(context, cardClick, cardLongClick) { loadMoreInRow(it) }
 
     private var lastGroup: MediaGroup? = null
     private var loadingMore = false
@@ -79,23 +79,26 @@ class FeedView(context: Context) : FrameLayout(context) {
     private var hasContent = false
     private var moreAction: Disposable? = null
     private var onRetry: (() -> Unit)? = null
-    private var flat = true
+    /** What shows: groups with a title, or just cards. */
+    private val titled get() = rawSections && !mixed
 
     // What the source delivered, before content filtering: kept so filters can be re-applied without the network.
     private var rawGroups: List<MediaGroup> = emptyList()
-    private var rawSections = true
+    private var rawSections = true // these are rows, not the pages of one group
     private val extraPages = ArrayList<MediaGroup>() // flat mode: pages added by loadMore
     private var nextSections: SectionList? = null // sections mode: leads to the next page of rows
-    private val rowPages = IdentityHashMap<MediaGroup, RowPages>() // sections mode: what loadMoreInRow added to a row
+    private val rowPages = IdentityHashMap<MediaGroup, RowPages>() // titled: what loadMoreInRow added to a row
+    private val mixPages = ArrayList<List<MediaGroup>>() // mixed: the rows by the page they came with
+    private val mixTails = ArrayDeque<MediaGroup>() // mixed: rows that go on, for when there are no more rows
     private var sectionItems = 0 // sections mode: videos loaded so far, see MAX_SECTION_ITEMS
     private val dismissed: MutableSet<MediaItem> = Collections.newSetFromMap(IdentityHashMap()) // "Not interested" this session
+    private val dismissedKeys = HashSet<String>() // the same video in another row
     private var emptyPages = 0 // consecutive loadMore pages that were entirely filtered out
 
     private class RowPages(var last: MediaGroup) {
         val pages = ArrayList<MediaGroup>()
         var loading = false
         var ended = false
-        var stopped = false // failed, or several pages were entirely filtered out: goes on when the user drags the row again
         var emptyPages = 0
         var action: Disposable? = null
     }
@@ -111,6 +114,7 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     init {
         recycler.setHasFixedSize(false)
+        recycler.layoutManager = grid
         recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
                 // SETTLING == fling in progress: don't start new downloads until it stops.
@@ -150,7 +154,7 @@ class FeedView(context: Context) : FrameLayout(context) {
         val now = ResumeStore.get(context).version
         if (visibility != View.VISIBLE || now == progressSeen) return
         progressSeen = now
-        if (flat) gridAdapter.refreshProgress() else sectionsAdapter.refreshProgress()
+        if (titled) sectionsAdapter.refreshProgress() else gridAdapter.refreshProgress()
     }
 
     private fun columns() = when (context.widthClass) {
@@ -163,14 +167,14 @@ class FeedView(context: Context) : FrameLayout(context) {
     private fun applyWidth() {
         grid.spanCount = columns()
         gridAdapter.listRows = columns() == 1
-        // Cards have 8dp of padding of their own. Section rows scroll edge to edge and bring their own margin.
-        val side = if (flat) context.edgeMargin - dp(context, 8) else 0
+        val side = context.edgeMargin - dp(context, 8) // cards have 8dp of padding of their own
         recycler.setPadding(side, 0, side, dp(context, 8))
         if (width > 0) setCellWidth(width) // else onSizeChanged does it
     }
 
     private fun setCellWidth(w: Int) {
         gridAdapter.cellWidthPx = ((w - 2 * context.edgeMargin + dp(context, 16)) / columns() - dp(context, 16)).coerceAtLeast(1)
+        sectionsAdapter.setLayout(columns(), gridAdapter.cellWidthPx)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -181,12 +185,11 @@ class FeedView(context: Context) : FrameLayout(context) {
     /** Call from Activity.onConfigurationChanged. */
     fun updateSpan() {
         applyWidth()
-        sectionsAdapter.notifyDataSetChanged()
     }
 
     fun showLoading() {
         hasContent = false
-        rawGroups = emptyList(); extraPages.clear(); dismissed.clear(); emptyPages = 0; setPaused(false)
+        rawGroups = emptyList(); extraPages.clear(); dismissed.clear(); dismissedKeys.clear(); emptyPages = 0; setPaused(false)
         moreAction?.dispose(); loadingMore = false
         resetRows()
         errorBox.visibility = View.GONE
@@ -213,7 +216,7 @@ class FeedView(context: Context) : FrameLayout(context) {
     fun scrollToTop() { recycler.scrollToPosition(0) }
 
     /**
-     * @param sections true to show one titled row per group when there are several groups;
+     * @param sections true if these are rows: they get their titles, or are [mixed];
      *                 false to flatten everything into one grid.
      */
     fun showGroups(groups: List<MediaGroup>, sections: Boolean) {
@@ -225,7 +228,7 @@ class FeedView(context: Context) : FrameLayout(context) {
         rawSections = sections
         extraPages.clear()
         resetRows()
-        if (sections) sectionItems = nonEmpty.sumOf { it.mediaItems.orEmpty().size }
+        if (sections) { sectionItems = nonEmpty.sumOf { it.mediaItems.orEmpty().size }; mixRows(nonEmpty) }
         emptyPages = 0
         // Continue the main results group (the first one that can page), not just whichever came last.
         if (!sections) lastGroup = nonEmpty.firstOrNull { it.nextPageKey != null } ?: nonEmpty.first()
@@ -245,17 +248,25 @@ class FeedView(context: Context) : FrameLayout(context) {
         val rows = part.groups.filter { !it?.mediaItems.isNullOrEmpty() }
         rawSections = true
         rawGroups = rawGroups + rows
+        mixRows(rows)
         sectionItems += rows.sumOf { it.mediaItems.orEmpty().size }
         nextSections = part.takeIf { it.hasNextPage() }
         return rows.isNotEmpty()
     }
 
+    private fun mixRows(rows: List<MediaGroup>) {
+        if (!mixed || rows.isEmpty()) return
+        mixPages.add(rows)
+        rows.filterTo(mixTails) { it.nextPageKey != null }
+    }
+
     private fun resetRows() {
+        mixPages.clear(); mixTails.clear()
         rowPages.values.forEach { it.action?.dispose() }
         rowPages.clear()
         nextSections = null
         sectionItems = 0
-        sectionsAdapter.forgetPositions()
+        sectionsAdapter.closeAll()
     }
 
     // A background change (AI slop list loaded, a channel lookup found a listed channel): re-filter while shown.
@@ -280,12 +291,17 @@ class FeedView(context: Context) : FrameLayout(context) {
         render()
     }
 
+    private fun dismiss(item: MediaItem) {
+        dismissed.add(item)
+        FeedMix.key(item)?.let { dismissedKeys.add(it) }
+    }
+
     private fun visible(items: List<MediaItem>?): List<MediaItem> {
         var l = items ?: return emptyList()
         // Defensive: ads / unknown renderers that parsed to an empty item would show as a blank, unopenable card.
         if (l.any { it.isBlankCard() }) l = l.filterNot { it.isBlankCard() }
         if (filterEnabled) l = Filters.filter(l, titleOnlyFilters)
-        if (dismissed.isNotEmpty()) l = l.filter { it !in dismissed }
+        if (dismissed.isNotEmpty()) l = l.filter { it !in dismissed && FeedMix.key(it) !in dismissedKeys }
         return l
     }
 
@@ -293,30 +309,27 @@ class FeedView(context: Context) : FrameLayout(context) {
         recycler.visibility = View.VISIBLE
         loader.set(false)
         errorBox.visibility = View.GONE
-        if (rawSections) {
-            // Titled rows (one per group). Partial updates only add / refresh rows: no new LayoutManager or adapter.
-            if (flat || recycler.adapter !== sectionsAdapter) {
-                flat = false
-                applyWidth()
-                recycler.layoutManager = list
-                recycler.adapter = sectionsAdapter
-            }
-            val rows = rawGroups.map { it to rowItems(it) }.filter { it.second.isNotEmpty() }
-            sectionsAdapter.update(rows)
-            if (rows.isEmpty()) showAllHidden()
-            recycler.post { maybeLoadMore() }
-        } else {
-            if (!flat || recycler.adapter !== gridAdapter) {
-                flat = true
-                applyWidth()
-                recycler.layoutManager = grid
-                recycler.adapter = gridAdapter
-            }
-            val items = (rawGroups.asSequence() + extraPages.asSequence()).flatMap { visible(it.mediaItems) }.toList()
-            gridAdapter.update(items)
-            if (items.isEmpty()) showAllHidden()
-            recycler.post { maybeLoadMore() } // the first page may not fill the screen: no scroll event would come
+        val adapter = if (titled) sectionsAdapter else gridAdapter
+        if (recycler.adapter !== adapter) {
+            grid.spanSizeLookup = if (titled) titleSpans else GridLayoutManager.DefaultSpanSizeLookup()
+            recycler.adapter = adapter
         }
+        // Partial updates only add / refresh cards: the list stays where it is.
+        if (titled) {
+            sectionsAdapter.update(rawGroups.map { g ->
+                val p = rowPages[g]
+                SectionsAdapter.Section(g, rowItems(g), p?.ended != true && (p?.last ?: g).nextPageKey != null && sectionItems < MAX_SECTION_ITEMS, p?.loading == true)
+            }.filter { it.items.isNotEmpty() })
+        } else if (rawSections) gridAdapter.update(visible(FeedMix.mix(mixPages))) // filtered last: hiding a video moves no others around
+        else gridAdapter.update((rawGroups.asSequence() + extraPages.asSequence()).flatMap { visible(it.mediaItems) }.toList())
+        if (adapter.itemCount == 0) showAllHidden()
+        recycler.post { maybeLoadMore() } // the first page may not fill the screen: no scroll event would come
+    }
+
+    /** Titles and buttons take the whole width. */
+    private val titleSpans = object : GridLayoutManager.SpanSizeLookup() {
+        init { isSpanIndexCacheEnabled = true; isSpanGroupIndexCacheEnabled = true }
+        override fun getSpanSize(position: Int) = if (sectionsAdapter.isFullWidth(position)) grid.spanCount else 1
     }
 
     /** What a row shows: the videos it came with and those loaded since. */
@@ -338,8 +351,8 @@ class FeedView(context: Context) : FrameLayout(context) {
 
     private fun maybeLoadMore() {
         if (!hasContent || loadingMore || loadFailed || endReached) return
-        if (flat) { if (grid.findLastVisibleItemPosition() >= gridAdapter.itemCount - 8) loadMore() }
-        else if (list.findLastVisibleItemPosition() >= sectionsAdapter.itemCount - 2) loadMoreRows()
+        if (grid.findLastVisibleItemPosition() < (recycler.adapter?.itemCount ?: 0) - 8) return
+        if (!rawSections) loadMore() else if (nextSections == null && mixTails.isNotEmpty()) loadMoreOfMix() else loadMoreRows()
     }
 
     private fun loadMore() {
@@ -376,7 +389,7 @@ class FeedView(context: Context) : FrameLayout(context) {
         if (page == null || sectionItems >= MAX_SECTION_ITEMS) return
         loadingMore = true
         moreLoader.visibility = View.VISIBLE
-        val before = sectionsAdapter.itemCount
+        val before = shownCards()
         var got = false
         moreAction = Repo.moreSections(page).subscribe({ part ->
             got = true
@@ -386,8 +399,31 @@ class FeedView(context: Context) : FrameLayout(context) {
             moreLoader.visibility = View.GONE
             loadFailed = true // nextSections is still this page: scrolling again retries
         }, {
-            if (!got || nextSections == null) endReached = true
-            pageLoaded(sectionsAdapter.itemCount > before)
+            if (!got) nextSections = null
+            if (nextSections == null && mixTails.isEmpty()) endReached = true
+            pageLoaded(shownCards() > before)
+        })
+    }
+
+    private fun shownCards() = recycler.adapter?.itemCount ?: 0
+
+    /** Mixed, and there are no more rows: the rows themselves go on, one after the other. */
+    private fun loadMoreOfMix() {
+        if (sectionItems >= MAX_SECTION_ITEMS) return
+        val row = mixTails.first()
+        loadingMore = true
+        moreLoader.visibility = View.VISIBLE
+        val before = shownCards()
+        var next: MediaGroup? = null
+        moreAction = Repo.continueGroup(row).subscribe({ next = it }, {
+            loadingMore = false
+            moreLoader.visibility = View.GONE
+            loadFailed = true // the row is still the first one: scrolling again retries
+        }, {
+            mixTails.removeFirst()
+            next?.takeIf { !it.mediaItems.isNullOrEmpty() }?.let { sectionItems += it.mediaItems.orEmpty().size; mixRows(listOf(it)); render() }
+            endReached = mixTails.isEmpty()
+            pageLoaded(shownCards() > before)
         })
     }
 
@@ -400,24 +436,26 @@ class FeedView(context: Context) : FrameLayout(context) {
         else recycler.post { maybeLoadMore() }
     }
 
-    /** The user got near the end of a row: adds the row's next page. [retry]: also if that failed before. */
-    private fun loadMoreInRow(g: MediaGroup, retry: Boolean) {
+    /** Adds the next page of a titled row. It goes on by itself while the filters hide everything. */
+    private fun loadMoreInRow(g: MediaGroup) {
         if (!hasContent) return // an old row, still laid out while another feed loads
         val row = rowPages.getOrPut(g) { RowPages(g) }
-        if (retry) row.stopped = false
-        if (row.loading || row.ended || row.stopped || row.last.nextPageKey == null || sectionItems >= MAX_SECTION_ITEMS) return
+        if (row.loading || row.ended) return
         row.loading = true
-        row.action = Repo.continueGroup(row.last).subscribe({ next ->
+        var next: MediaGroup? = null
+        render() // the button waits
+        row.action = Repo.continueGroup(row.last).subscribe({ next = it }, {
             row.loading = false
-            val items = next.mediaItems.orEmpty()
-            if (items.isEmpty()) { row.ended = true; return@subscribe }
-            row.pages.add(next)
-            row.last = next
-            sectionItems += items.size
-            if (visible(items).isNotEmpty()) { row.emptyPages = 0; sectionsAdapter.extend(g, rowItems(g)) }
-            else if (++row.emptyPages < MAX_EMPTY_PAGES) loadMoreInRow(g, false)
-            else { row.emptyPages = 0; row.stopped = true }
-        }, { row.loading = false; row.stopped = true })
+            render()
+            Toast.makeText(context, R.string.error_generic, Toast.LENGTH_SHORT).show()
+        }, {
+            row.loading = false
+            val items = next?.mediaItems.orEmpty()
+            if (items.isEmpty()) row.ended = true
+            else { row.pages.add(next!!); row.last = next!!; sectionItems += items.size }
+            val again = !row.ended && row.last.nextPageKey != null && visible(items).isEmpty() && ++row.emptyPages < MAX_EMPTY_PAGES
+            if (again) loadMoreInRow(g) else { row.emptyPages = 0; render() }
+        })
     }
 
     fun dispose() { moreAction?.dispose(); rowPages.values.forEach { it.action?.dispose() } }
@@ -427,123 +465,6 @@ class FeedView(context: Context) : FrameLayout(context) {
         /** Home never ends, and what is loaded stays in memory: stop here. */
         const val MAX_SECTION_ITEMS = 2000
     }
-}
-
-/** Vertical list of rows: section title + horizontal card row. */
-class SectionsAdapter(
-    private val context: Context,
-    private val onClick: (MediaItem) -> Unit,
-    private val onLongClick: ((MediaItem) -> Unit)? = null,
-    /** A row is (nearly) scrolled to its end. The flag is set when the user just let go of it. */
-    private val onRowEnd: (MediaGroup, Boolean) -> Unit = { _, _ -> },
-) : RecyclerView.Adapter<SectionsAdapter.RowHolder>() {
-
-    private class Row(val group: MediaGroup, var items: List<MediaItem>)
-
-    private val rows = ArrayList<Row>()
-    private val pool = RecyclerView.RecycledViewPool()
-    private val cardWidth = dp(context, 220 + 16) // card padding included
-    private val positions = IdentityHashMap<MediaGroup, Parcelable>() // how far the rows that are off screen are scrolled
-
-    private fun sameItems(a: List<MediaItem>, b: List<MediaItem>): Boolean {
-        if (a === b) return true
-        if (a.size != b.size) return false
-        for (i in a.indices) if (a[i] !== b[i]) return false
-        return true
-    }
-
-    /** Incremental: rows that already exist (same group, same visible items) are kept, new rows are inserted at the end. */
-    fun update(g: List<Pair<MediaGroup, List<MediaItem>>>) {
-        val n = rows.size
-        val prefixSame = g.size >= n && (0 until n).all { g[it].first === rows[it].group && sameItems(g[it].second, rows[it].items) }
-        if (!prefixSame) {
-            rows.clear(); g.mapTo(rows) { Row(it.first, it.second) }; notifyDataSetChanged()
-            return
-        }
-        if (g.size > n) {
-            for (i in n until g.size) rows.add(Row(g[i].first, g[i].second))
-            notifyItemRangeInserted(n, g.size - n)
-        }
-    }
-
-    /** Adds videos to the end of a row: [items] starts with those it has. */
-    fun extend(g: MediaGroup, items: List<MediaItem>) {
-        val i = rows.indexOfFirst { it.group === g }
-        if (i < 0) return
-        rows[i].items = items
-        notifyItemChanged(i, EXTENDED)
-    }
-
-    fun forgetPositions() { positions.clear() }
-
-    class RowHolder(v: LinearLayout, val title: TextView, val row: RecyclerView, val adapter: CardAdapter) : RecyclerView.ViewHolder(v) {
-        var group: MediaGroup? = null
-    }
-
-    override fun getItemCount() = rows.size
-
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowHolder {
-        val root = LinearLayout(context)
-        root.orientation = LinearLayout.VERTICAL
-        root.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        val title = text(context, 16f, medium = true)
-        if (android.os.Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
-        val row = RecyclerView(context)
-        row.layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
-        row.setRecycledViewPool(pool)
-        row.clipToPadding = false
-        val adapter = CardAdapter(cardWidth, onClick, onLongClick)
-        row.adapter = adapter
-        root.addView(title)
-        root.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val h = RowHolder(root, title, row, adapter)
-        row.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
-                ImageLoader.setPaused(newState == RecyclerView.SCROLL_STATE_SETTLING)
-                if (newState == RecyclerView.SCROLL_STATE_IDLE) checkEnd(4, true)
-            }
-
-            // Without a movement this is a layout: a row the user hasn't touched only goes on if it doesn't fill the screen.
-            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) = checkEnd(if (dx > 0) 4 else 1, false)
-
-            private fun checkEnd(ahead: Int, released: Boolean) {
-                val last = (row.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
-                if (last >= 0 && last >= adapter.itemCount - ahead) h.group?.let { onRowEnd(it, released) }
-            }
-        })
-        return h
-    }
-
-    override fun onBindViewHolder(h: RowHolder, position: Int) {
-        val r = rows[position]
-        val m = context.edgeMargin
-        h.title.setPadding(m, dp(context, 12), m, dp(context, 4))
-        h.row.setPadding(m - dp(context, 8), 0, m - dp(context, 8), 0)
-        h.title.text = r.group.title ?: ""
-        h.title.visibility = if (r.group.title.isNullOrBlank()) View.GONE else View.VISIBLE
-        h.group = r.group
-        h.adapter.setItems(r.items)
-        // A reused row keeps the place of the one it showed before.
-        val place = positions.remove(r.group)
-        if (place != null) h.row.layoutManager!!.onRestoreInstanceState(place) else h.row.scrollToPosition(0)
-    }
-
-    override fun onBindViewHolder(h: RowHolder, position: Int, payloads: List<Any>) {
-        if (payloads.isEmpty() || h.group !== rows[position].group) { onBindViewHolder(h, position); return }
-        if (EXTENDED in payloads) h.adapter.update(rows[position].items)
-        if (PROGRESS in payloads) h.adapter.refreshProgress()
-    }
-
-    /** The bars on the thumbnails can have changed. */
-    fun refreshProgress() = notifyItemRangeChanged(0, rows.size, PROGRESS)
-
-    override fun onViewRecycled(h: RowHolder) {
-        val g = h.group ?: return
-        h.group = null
-        if (rows.any { it.group === g }) h.row.layoutManager!!.onSaveInstanceState()?.let { positions[g] = it }
-    }
-
-    private companion object { val EXTENDED = Any(); val PROGRESS = Any() }
 }
 
 private fun MediaItem.isBlankCard() =

@@ -97,12 +97,26 @@ internal fun rowHolder(parent: ViewGroup, thumbDp: Int, cornerDp: Int): CardHold
     return h
 }
 
-/**
- * Cards for videos / channels / playlists. [cardWidthPx] > 0 gives a fixed width (horizontal rows),
- * 0 means "fill the grid cell", or a list row while [listRows] is on.
- */
+private const val ROW_THUMB_DP = 160
+
+/** A card for a grid cell, or a list row. */
+internal fun cardHolder(parent: ViewGroup, listRow: Boolean): CardHolder =
+    if (listRow) rowHolder(parent, ROW_THUMB_DP, 12)
+    else CardHolder(LayoutInflater.from(parent.context).inflate(R.layout.item_card, parent, false)).apply { itemView.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP) }
+
+/** Fills a card made by [cardHolder]. */
+internal fun CardHolder.bindCard(item: MediaItem, listRow: Boolean, cellWidthPx: Int, progress: Boolean, onClick: (MediaItem) -> Unit, onLongClick: ((MediaItem) -> Unit)?) {
+    bind(item, if (listRow) dp(itemView.context, ROW_THUMB_DP) else cellWidthPx, progress)
+    onTap(item, onClick, onLongClick)
+}
+
+private fun CardHolder.onTap(item: MediaItem, onClick: (MediaItem) -> Unit, onLongClick: ((MediaItem) -> Unit)?) {
+    itemView.setOnClickListener { onClick(item) }
+    if (onLongClick != null) itemView.setOnLongClickListener { onLongClick(item); true } else itemView.setOnLongClickListener(null)
+}
+
+/** Cards for videos / channels / playlists in a grid, or as a list while [listRows] is on. */
 class CardAdapter(
-    private val cardWidthPx: Int = 0,
     private val onClick: (MediaItem) -> Unit,
     private val onLongClick: ((MediaItem) -> Unit)? = null,
 ) : RecyclerView.Adapter<CardHolder>() {
@@ -152,27 +166,14 @@ class CardAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CardHolder {
         if (viewType == 2) return rowHolder(parent, CHANNEL_THUMB_DP, 12).apply { thumb.ratio = 1f }
-        if (viewType == 1) return rowHolder(parent, ROW_THUMB_DP, 12)
-        val h = CardHolder(LayoutInflater.from(parent.context).inflate(R.layout.item_card, parent, false))
-        if (cardWidthPx > 0) {
-            h.itemView.layoutParams = RecyclerView.LayoutParams(cardWidthPx, WRAP)
-            // Every card in a horizontal row is equally high, or the row would cut off a taller one that scrolls in.
-            h.title.minLines = 2; h.subtitle.minLines = 2
-        } else h.itemView.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
-        return h
+        return cardHolder(parent, viewType == 1)
     }
 
     override fun onBindViewHolder(h: CardHolder, position: Int) {
         val item = items[position]
-        h.bind(item, when {
-            cardWidthPx > 0 -> cardWidthPx
-            channelRows -> dp(h.itemView.context, CHANNEL_THUMB_DP)
-            listRows -> dp(h.itemView.context, ROW_THUMB_DP)
-            else -> cellWidthPx
-        }, progress)
-        h.itemView.setOnClickListener { onClick(item) }
-        val lc = onLongClick
-        if (lc != null) h.itemView.setOnLongClickListener { lc(item); true } else h.itemView.setOnLongClickListener(null)
+        if (!channelRows) { h.bindCard(item, listRows, cellWidthPx, progress, onClick, onLongClick); return }
+        h.bind(item, dp(h.itemView.context, CHANNEL_THUMB_DP), progress)
+        h.onTap(item, onClick, onLongClick)
     }
 
     override fun onBindViewHolder(h: CardHolder, position: Int, payloads: List<Any>) {
@@ -184,7 +185,7 @@ class CardAdapter(
 
     override fun onViewRecycled(h: CardHolder) { ImageLoader.cancel(h.thumb) }
 
-    private companion object { val PROGRESS = Any(); const val ROW_THUMB_DP = 160; const val CHANNEL_THUMB_DP = 56 }
+    private companion object { val PROGRESS = Any(); const val CHANNEL_THUMB_DP = 56 }
 }
 
 internal fun dp(context: Context, v: Int): Int = (v * context.resources.displayMetrics.density + 0.5f).toInt()

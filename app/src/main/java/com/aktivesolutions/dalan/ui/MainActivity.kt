@@ -305,6 +305,7 @@ class MainActivity : ThemedActivity() {
         feed.filterEnabled = tab != Tab.HISTORY && tab != Tab.PLAYLISTS && !channels // the user's own records: never hide anything in them
         feed.showLoading()
         feed.holdsChannels = channels
+        feed.mixed = tab == Tab.HOME
         val onError = { e: Throwable -> feed.showError(e.message) { load() } }
         val rows = tab.rows
         if (rows != null) {
