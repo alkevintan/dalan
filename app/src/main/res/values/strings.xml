@@ -339,6 +339,8 @@
 
     <string name="seek_back_hint">−%1$d s</string>
     <string name="seek_forward_hint">+%1$d s</string>
+    <!-- Brightness or volume while sliding a finger over the video -->
+    <string name="percent">%1$d%%</string>
     <string name="fast_hint">2× speed</string>
     <string name="chapters">Chapters</string>
     <string name="no_browser">No app can open this link.</string>

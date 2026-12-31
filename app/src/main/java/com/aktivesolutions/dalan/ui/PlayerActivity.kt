@@ -112,6 +112,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
     private lateinit var seekHint: TextView
     private lateinit var preview: SeekPreview
     private lateinit var fastHint: TextView
+    private lateinit var levelHint: TextView
+    private val levels by lazy { SlideLevels(this) }
     private lateinit var infoList: RecyclerView
     private lateinit var relatedList: RecyclerView
     private var split = false
@@ -326,7 +328,9 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         if (inPip) Sheets.dismissOpen()
         else if (!started) { finishAndRemoveTask(); return } // stopped before: closed, not expanded
         setControlsVisible(!inPip)
-        for (v in listOf(seekHint, fastHint)) v.visibility = View.GONE
+        gestures.release()
+        for (v in listOf(seekHint, fastHint, levelHint)) v.visibility = View.GONE
+        levels.pauseBrightness(inPip)
         applyLayout()
         updatePip()
     }
@@ -435,7 +439,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         playerFrame.addView(playerView, FrameLayout.LayoutParams(-1, -1))
         // PlayerView ignores touches when useController=false, so the frame (its parent) handles taps.
         playerFrame.setOnClickListener { toggleControls() }
-        gestures = PlayerGestures(playerFrame, { seek.hasDuration && controller?.lastError == null }, ::tapSeek, ::holdFast)
+        gestures = PlayerGestures(playerFrame, { seek.hasDuration && controller?.lastError == null }, ::tapSeek, ::holdFast, ::startSlide, ::slide, ::endSlide)
 
         spinner = inflate(dark, R.layout.loading_contained, playerFrame)
         spinner.contentDescription = getString(R.string.buffering)
@@ -522,7 +526,8 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         seekHint = hint()
         playerFrame.addView(seekHint)
         fastHint = hint().apply { setText(R.string.fast_hint) }
-        playerFrame.addView(fastHint, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(this@PlayerActivity, 16) })
+        levelHint = hint().apply { gravity = Gravity.CENTER; compoundDrawablePadding = dp(context, 8); minWidth = dp(context, 104); fontFeatureSettings = "tnum" }
+        for (v in listOf(fastHint, levelHint)) playerFrame.addView(v, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
 
         seek.addOnChangeListener { _, value, fromUser ->
             if (fromUser) positionText.text = clock(value.toLong())
@@ -623,7 +628,7 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         val small = frameH < dp(this, 300)
         for (v in listOf(spinner, statusBox)) v.layoutParams = (v.layoutParams as FrameLayout.LayoutParams).apply { bottomMargin = if (small) dp(this@PlayerActivity, 112) / 2 else 0 }
         hintLift = if (small) dp(this, 56) else 0
-        fastHint.layoutParams = (fastHint.layoutParams as FrameLayout.LayoutParams).apply { topMargin = dp(this@PlayerActivity, if (full) 64 else 16) } // below the title
+        for (v in listOf(fastHint, levelHint)) v.layoutParams = (v.layoutParams as FrameLayout.LayoutParams).apply { topMargin = dp(this@PlayerActivity, if (full) 64 else 16) } // below the title
         statusIcon.visibility = if (small) View.GONE else View.VISIBLE
         statusText.maxLines = if (small) 2 else 6
         applyImmersive(full)
@@ -747,6 +752,28 @@ class PlayerActivity : ThemedActivity(), PlaybackController.Listener {
         if (on && done) playerFrame.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         return done
     }
+
+    private val hideLevel = Runnable { levelHint.visibility = View.GONE }
+
+    /** Brightness on the left, volume on the right. */
+    private fun startSlide(side: Int): Boolean {
+        if (inPip || !levels.begin(volume = side > 0)) return false
+        handler.removeCallbacks(hideLevel)
+        showLevel()
+        levelHint.visibility = View.VISIBLE
+        return true
+    }
+
+    private fun slide(by: Float) { levels.move(by); showLevel() }
+
+    private fun showLevel() {
+        val icon = ContextCompat.getDrawable(this, levels.icon)
+        icon?.setBounds(0, 0, dp(this, 20), dp(this, 20))
+        levelHint.setCompoundDrawables(icon, null, null, null)
+        levelHint.text = getString(R.string.percent, levels.percent)
+    }
+
+    private fun endSlide() { handler.postDelayed(hideLevel, 500) }
 
     // ------------------------------------------------------------------ seek preview
 

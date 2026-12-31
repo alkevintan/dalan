@@ -1299,6 +1299,54 @@ class ScreensTest {
         running.last().pause(); until { c.player.playbackParameters.speed == 1.25f }; assertEquals("left while holding", 1.25f, c.player.playbackParameters.speed, 0f)
     }
 
+    @Test fun slideForBrightnessAndVolume() {
+        for (q in listOf(phone, tablet)) {
+            val p = player(q, fullscreen = q == tablet)
+            val c = play(p, 0); c.silence(100_000, 50_000)
+            val audio = p.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+            val music = android.media.AudioManager.STREAM_MUSIC; val max = audio.getStreamMaxVolume(music)
+            audio.setStreamVolume(music, max / 3, 0)
+            android.provider.Settings.System.putInt(p.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 64)
+            val frame = p.part<View>("playerFrame"); val hint = p.part<android.widget.TextView>("levelHint"); val controls = p.part<View>("controls")
+            frame.tap(frame.width * 0.5f, frame.height * 0.3f); pass(500); assertEquals(View.GONE, controls.visibility)
+            val left = frame.width * 0.2f; val right = frame.width * 0.8f; val none = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            fun bright() = p.window.attributes.screenBrightness
+            /** From [y] over [dy], both as parts of the height, in small steps. */
+            fun slide(x: Float, y: Float, dy: Float, dx: Float = 0f, release: Boolean = true) {
+                frame.touch(android.view.MotionEvent.ACTION_DOWN, x, frame.height * y)
+                for (i in 1..20) { pass(10); frame.touch(android.view.MotionEvent.ACTION_MOVE, x + frame.width * dx * i / 20, frame.height * (y + dy * i / 20)) }
+                if (release) { frame.touch(android.view.MotionEvent.ACTION_UP, x + frame.width * dx, frame.height * (y + dy)); idle() }
+            }
+
+            slide(right, 0.7f, -0.3f, release = false)
+            val louder = audio.getStreamVolume(music); assertTrue("up is louder: $louder of $max", louder > max / 3)
+            assertEquals(View.VISIBLE, hint.visibility); assertEquals("${Math.round(100f * louder / max)}%", hint.text.toString())
+            assertEquals("the brightness stays", none, bright(), 0f)
+            shot("slide-volume-${p.widthClass}", p)
+            frame.touch(android.view.MotionEvent.ACTION_UP, right, frame.height * 0.4f); pass(600); assertEquals(View.GONE, hint.visibility)
+            repeat(3) { slide(right, 0.1f + 0.05f, 0.7f) }; assertEquals(0, audio.getStreamVolume(music)); assertEquals("0%", hint.text.toString())
+            repeat(3) { slide(right, 0.85f, -0.7f) }; assertEquals(max, audio.getStreamVolume(music)); assertEquals("100%", hint.text.toString())
+
+            slide(left, 0.4f, 0.1f); val darker = bright(); assertTrue("from the system's 25%, down: $darker", darker > 0f && darker < 0.25f)
+            slide(left, 0.7f, -0.2f); assertTrue("up is brighter", bright() > darker)
+            repeat(3) { slide(left, 0.15f, 0.7f) }; assertEquals("never off", 0.01f, bright(), 0f); assertEquals("0%", hint.text.toString())
+            repeat(3) { slide(left, 0.85f, -0.7f) }; assertEquals(1f, bright(), 0f); shot("slide-brightness-${p.widthClass}", p)
+            assertEquals("the volume stays", max, audio.getStreamVolume(music))
+
+            pass(1000)
+            slide(left, 0.5f, 0.05f, dx = 0.5f); slide(right, 0.01f, 0.5f)
+            assertEquals("not sideways, nor from the edge", View.GONE, hint.visibility); assertEquals(max, audio.getStreamVolume(music)); assertEquals(1f, bright(), 0f)
+            pass(500); assertEquals("a slide is no tap", View.GONE, controls.visibility); assertEquals(50_000L, c.player.currentPosition)
+
+            p.onPictureInPictureModeChanged(true, p.resources.configuration); idle(); assertEquals("not for the app below the small window", none, bright(), 0f)
+            p.onPictureInPictureModeChanged(false, p.resources.configuration); idle(); assertEquals(1f, bright(), 0f)
+
+            fun fixed(on: Boolean) = org.robolectric.util.ReflectionHelpers.setField(p.applicationContext.getSystemService(android.content.Context.AUDIO_SERVICE), "mUseFixedVolume", on)
+            fixed(true); slide(right, 0.3f, 0.4f); assertEquals("a device with a fixed volume", View.GONE, hint.visibility)
+            fixed(false)
+        }
+    }
+
     private fun chapter(ms: Long, title: String): com.liskovsoft.mediaserviceinterfaces.data.ChapterItem = fake(mapOf("getStartTimeMs" to ms, "getTitle" to title))
     private fun described(text: String, vararg chapters: Pair<Long, String>): MediaItemMetadata =
         fake(mapOf("getTitle" to "Harbor Lights", "getAuthor" to "The Tin Orchards", "getChannelId" to "UCtin", "getDescription" to text, "getChapters" to chapters.map { chapter(it.first, it.second) }.ifEmpty { null }))

@@ -40,6 +40,8 @@ No Google account or Google Play Services is needed (signing in is optional).
     date, an expandable description and the related list below. Leaving fullscreen in landscape puts the related videos in a pane beside the video.
   - The title and channel of the tapped card show at once, before the video has loaded.
   - Double-tap the left or right side of the video to skip 10 s (keep tapping for more); hold it for 2× speed.
+  - Slide a finger up or down over the video: the left half sets the brightness, the right half the volume. The brightness only applies
+    to the player; the rest of the device keeps its own.
   - **Chapters:** marks on the seek bar, the name of the current chapter, and a list to jump to one.
   - Times and links in descriptions and comments can be tapped.
   - Vertical videos can fill the screen in portrait.
